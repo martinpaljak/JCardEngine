@@ -18,6 +18,13 @@ public class MemoryAllocationInterceptor extends ClassVisitor {
         super(Opcodes.ASM9, classVisitor);
     }
 
+    @Override
+    public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+        // The hooks get the class with ldc of a class constant, which needs class file version 49 (JVMS 4.4.1).
+        // Older Java Card SDKs compile for 45 to 47; 49 still needs no stack map frames.
+        super.visit((version & 0xFFFF) < Opcodes.V1_5 ? Opcodes.V1_5 : version, access, name, signature, superName, interfaces);
+    }
+
     // Feature: set the magic flag in any class to true
     // TODO: feature flag for this
     @Override

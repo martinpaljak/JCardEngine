@@ -14,8 +14,6 @@ public class FaultInjectionInterceptor extends ClassVisitor {
     private static final Logger log = LoggerFactory.getLogger(FaultInjectionInterceptor.class);
 
     private String currentClassName;
-    private boolean fieldsAdded = false;
-    private boolean clinitExists = false;
     private boolean isInterface = false;
 
     public FaultInjectionInterceptor(ClassVisitor classVisitor) {
@@ -36,95 +34,12 @@ public class FaultInjectionInterceptor extends ClassVisitor {
 
         log.trace("visitMethod called: class={}, method={}, isInterface={}", currentClassName, name, isInterface);
 
-        // Don't instrument interfaces
-        if (isInterface) {
+        // Don't instrument interfaces or static initializers
+        if (isInterface || name.equals("<clinit>")) {
             return mv;
         }
 
-        // Check if <clinit> exists
-        if (name.equals("<clinit>")) {
-            clinitExists = true;
-            // Wrap it to add our initialization at the beginning
-            return new StaticInitializerWrapper(mv, currentClassName);
-        }
-
         return new FaultInjectionMethodVisitor(mv, currentClassName);
-    }
-
-    @Override
-    public void visitEnd() {
-        // Don't add fields to interfaces
-        if (isInterface) {
-            super.visitEnd();
-            return;
-        }
-
-        // Add static fields if not already added
-        if (!fieldsAdded) {
-            // Add boolean[] __branch_flips
-            FieldVisitor fv1 = super.visitField(Opcodes.ACC_STATIC | Opcodes.ACC_FINAL, "__branch_flips", "[Z", null, null);
-            if (fv1 != null) {
-                fv1.visitEnd();
-            }
-
-            // Add int[] __switch_flips
-            FieldVisitor fv2 = super.visitField(Opcodes.ACC_STATIC | Opcodes.ACC_FINAL, "__switch_flips", "[I", null, null);
-            if (fv2 != null) {
-                fv2.visitEnd();
-            }
-
-            // Only create <clinit> if it doesn't exist
-            if (!clinitExists) {
-                MethodVisitor mv = super.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
-                if (mv != null) {
-                    mv.visitCode();
-                    injectFaultArrayInitialization(mv);
-                    mv.visitInsn(Opcodes.RETURN);
-                    mv.visitMaxs(1, 0);
-                    mv.visitEnd();
-                }
-            }
-
-            fieldsAdded = true;
-        }
-        super.visitEnd();
-    }
-
-    private void injectFaultArrayInitialization(MethodVisitor mv) {
-        // __branch_flips = Simulator.__get_branch_flips();
-        mv.visitMethodInsn(Opcodes.INVOKESTATIC, BytecodeUtils.SIMULATOR, "__get_branch_flips", "()[Z", false);
-        mv.visitFieldInsn(Opcodes.PUTSTATIC, currentClassName, "__branch_flips", "[Z");
-
-        // __switch_flips = Simulator.__get_switch_flips();
-        mv.visitMethodInsn(Opcodes.INVOKESTATIC, BytecodeUtils.SIMULATOR, "__get_switch_flips", "()[I", false);
-        mv.visitFieldInsn(Opcodes.PUTSTATIC, currentClassName, "__switch_flips", "[I");
-    }
-
-    private static class StaticInitializerWrapper extends MethodVisitor {
-        private final String className;
-        private boolean initialized = false;
-
-        public StaticInitializerWrapper(MethodVisitor methodVisitor, String className) {
-            super(Opcodes.ASM9, methodVisitor);
-            this.className = className;
-        }
-
-        @Override
-        public void visitCode() {
-            super.visitCode();
-            // Inject our initialization at the very beginning
-            if (!initialized) {
-                // __branch_flips = Simulator.__get_branch_flips();
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, BytecodeUtils.SIMULATOR, "__get_branch_flips", "()[Z", false);
-                super.visitFieldInsn(Opcodes.PUTSTATIC, className, "__branch_flips", "[Z");
-
-                // __switch_flips = Simulator.__get_switch_flips();
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, BytecodeUtils.SIMULATOR, "__get_switch_flips", "()[I", false);
-                super.visitFieldInsn(Opcodes.PUTSTATIC, className, "__switch_flips", "[I");
-
-                initialized = true;
-            }
-        }
     }
 
     private static class FaultInjectionMethodVisitor extends MethodVisitor {
@@ -146,12 +61,16 @@ public class FaultInjectionInterceptor extends ClassVisitor {
 
         @Override
         public void visitJumpInsn(int opcode, Label label) {
-            // Only intercept conditional jumps
-            if (isConditionalJump(opcode)) {
+            // Only intercept conditional jumps on a known line
+            if (isConditionalJump(opcode) && flippable()) {
                 injectConditionalFlip(opcode, label);
             } else {
                 super.visitJumpInsn(opcode, label);
             }
+        }
+
+        private boolean flippable() {
+            return currentLine >= 0;
         }
 
         private boolean isConditionalJump(int opcode) {
@@ -168,7 +87,7 @@ public class FaultInjectionInterceptor extends ClassVisitor {
         private void injectConditionalFlip(int opcode, Label label) {
             log.trace("Injecting conditional flip {}:{} for opcode {}", className, currentLine, opcode);
 
-            // Strategy: Evaluate condition to boolean, XOR with __branch_flips[line], then jump
+            // Strategy: Evaluate condition to boolean, XOR with Simulator.__branch_flip(class, line), then jump
 
             // Step 1: Evaluate original condition to boolean (0 or 1)
             Label trueLabel = new Label();
@@ -181,13 +100,11 @@ public class FaultInjectionInterceptor extends ClassVisitor {
             super.visitInsn(Opcodes.ICONST_1); // true
             super.visitLabel(evalEnd);
 
-            // Step 2: XOR with __branch_flips[currentLine]
-            if (currentLine >= 0) {
-                super.visitFieldInsn(Opcodes.GETSTATIC, className, "__branch_flips", "[Z");
-                asm.iconst(currentLine);
-                super.visitInsn(Opcodes.BALOAD); // Load boolean as 0 or 1
-                super.visitInsn(Opcodes.IXOR);   // XOR: flips result if fault is enabled
-            }
+            // Step 2: XOR with __branch_flip(class, currentLine)
+            super.visitLdcInsn(Type.getObjectType(className));
+            asm.iconst(currentLine);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, BytecodeUtils.SIMULATOR, "__branch_flip", "(Ljava/lang/Class;I)Z", false);
+            super.visitInsn(Opcodes.IXOR);   // XOR: flips result if fault is enabled
 
             // Step 3: Jump based on XORed result
             super.visitJumpInsn(Opcodes.IFNE, label);
@@ -195,32 +112,26 @@ public class FaultInjectionInterceptor extends ClassVisitor {
 
         @Override
         public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
-            log.trace("Injecting switch flip at {}:{}", className, currentLine);
-
-            // Add __switch_flips[currentLine] to the switch value
-            if (currentLine >= 0) {
-                super.visitFieldInsn(Opcodes.GETSTATIC, className, "__switch_flips", "[I");
-                asm.iconst(currentLine);
-                super.visitInsn(Opcodes.IALOAD); // Load int offset
-                super.visitInsn(Opcodes.IADD);   // value + offset
-            }
-
+            injectSwitchFlip();
             super.visitTableSwitchInsn(min, max, dflt, labels);
         }
 
         @Override
         public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
-            log.trace("Injecting switch flip at {}:{}", className, currentLine);
-
-            // Add __switch_flips[currentLine] to the switch value
-            if (currentLine >= 0) {
-                super.visitFieldInsn(Opcodes.GETSTATIC, className, "__switch_flips", "[I");
-                asm.iconst(currentLine);
-                super.visitInsn(Opcodes.IALOAD);
-                super.visitInsn(Opcodes.IADD);
-            }
-
+            injectSwitchFlip();
             super.visitLookupSwitchInsn(dflt, keys, labels);
+        }
+
+        // Add __switch_flip(class, currentLine) to the switch value
+        private void injectSwitchFlip() {
+            if (!flippable()) {
+                return;
+            }
+            log.trace("Injecting switch flip at {}:{}", className, currentLine);
+            super.visitLdcInsn(Type.getObjectType(className));
+            asm.iconst(currentLine);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, BytecodeUtils.SIMULATOR, "__switch_flip", "(Ljava/lang/Class;I)I", false);
+            super.visitInsn(Opcodes.IADD);   // value + offset
         }
     }
 }

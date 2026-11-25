@@ -1086,22 +1086,14 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
     }
 
     public void correct() {
-        for (var b : branch_flips.values()) {
-            Arrays.fill(b, false);
-        }
-        for (var s : switch_flips.values()) {
-            Arrays.fill(s, 0);
-        }
+        flips.clear();
     }
 
+    // The fault config names classes: resolve each to the card's copy
     private void applyFault(String className, int line, String type) {
-        var branches = branch_flips.computeIfAbsent(className, k -> new boolean[MAX_LINE_NUMBER]);
-        var switches = switch_flips.computeIfAbsent(className, k -> new int[MAX_LINE_NUMBER]);
-
         switch (type) {
             case "exception", "skip", "mutate" -> {
-                branches[line] = true;
-                switches[line] = Short.MAX_VALUE;
+                flips.computeIfAbsent(cardClass(className), k -> new HashSet<>()).add(line);
                 var sourceLine = Faulty.getSourceLine(className, line);
                 if (sourceLine != null) {
                     log.info("Applying {} fault at {}:{} -> {}", type, className, line, sourceLine);
@@ -1113,39 +1105,35 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
         }
     }
 
-    private static final int MAX_LINE_NUMBER = Short.MAX_VALUE;
+    // Faulted lines of the current command, per class
+    private final HashMap<Class<?>, Set<Integer>> flips = new HashMap<>();
 
-    // Per-class boolean arrays for flipping conditionals
-    private final HashMap<String, boolean[]> branch_flips = new HashMap<>();
+    // The class of this name as this card sees it: the card's copy if its package is on the card
+    private Class<?> cardClass(String name) {
+        try {
+            return classLoader.loadClass(name);
+        } catch (ClassNotFoundException e) {
+            throw new JavaCardEngineException("Could not load " + name, e);
+        }
+    }
 
-    // Per-class int arrays for offsetting switch values
-    private final HashMap<String, int[]> switch_flips = new HashMap<>();
-
-    @SuppressWarnings("unused") // used from intercept
-    public static boolean[] __get_branch_flips() {
+    private static boolean flipped(Class<?> klass, int line) {
         var current = (Simulator) current();
-        var className = getCallingClassName();
-        var r = current.branch_flips.computeIfAbsent(className, k -> new boolean[MAX_LINE_NUMBER]);
-        return r;
+        if (current.flips.isEmpty()) {
+            return false;
+        }
+        var lines = current.flips.get(klass);
+        return lines != null && lines.contains(line);
     }
 
     @SuppressWarnings("unused") // used from intercept
-    public static int[] __get_switch_flips() {
-        var current = (Simulator) current();
-        var className = getCallingClassName();
-        var r = current.switch_flips.computeIfAbsent(className, k -> new int[MAX_LINE_NUMBER]);
-        return r;
+    public static boolean __branch_flip(Class<?> klass, int line) {
+        return flipped(klass, line);
     }
 
-    /**
-     * Get the calling class name using StackWalker.
-     */
-    private static String getCallingClassName() {
-        var walker = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
-        return walker.walk(frames -> frames.skip(2) // Skip this method and the getFault*Array method
-                .findFirst()
-                .map(frame -> frame.getClassName())
-                .orElse("unknown"));
+    @SuppressWarnings("unused") // used from intercept
+    public static int __switch_flip(Class<?> klass, int line) {
+        return flipped(klass, line) ? Short.MAX_VALUE : 0;
     }
 
     public void memstat() {
