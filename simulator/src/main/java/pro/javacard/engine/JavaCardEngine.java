@@ -19,6 +19,7 @@ import pro.javacard.engine.globalplatform.SCPConfig;
 import javax.smartcardio.TerminalFactory;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 // External programmer-facing interface: install/delete applets and open APDU (BIBO) sessions.
 public interface JavaCardEngine {
@@ -100,6 +101,7 @@ public interface JavaCardEngine {
         private FaultyConfig faultConfig;
         private SCPConfig scpConfig = SCPConfig.defaultConfig();
         private Preferences preferences = Preferences.from(PreferenceProvider.systemProperties());
+        private Consumer<String> trace;
 
         public Builder withClassLoader(ClassLoader cl) {
             this.classLoader = cl;
@@ -121,9 +123,23 @@ public interface JavaCardEngine {
             return this;
         }
 
+        /**
+         * Receives the {@link #CALLS} and {@link #TRACE_FILTER} output one line at a time, in addition to the
+         * "pro.javacard.engine.trace" logger; a report is its header line and one line per entry. Called in order
+         * on the applet thread, often mid-APDU: it MUST be fast and MUST NOT call the engine. An exception it
+         * throws drops the rest of that report.
+         *
+         * @param sink receives each trace line; null means no sink
+         * @return this builder
+         */
+        public Builder trace(Consumer<String> sink) {
+            this.trace = sink;
+            return this;
+        }
+
         public JavaCardEngine build() {
             var gp = new GlobalPlatformEngine(scpConfig);
-            var sim = new Simulator(classLoader, gp, faultConfig, preferences);
+            var sim = new Simulator(classLoader, gp, faultConfig, preferences, trace);
             var scope = sim.asCurrent();
             try (scope) {
                 // Constructors use JCSystem so we need the "current" reference

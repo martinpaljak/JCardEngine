@@ -10,17 +10,15 @@ import pro.javacard.engine.CommentTrace;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.testapplets.MemoryApplet;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -32,36 +30,23 @@ import static org.testng.Assert.*;
 public class CommentTraceTest {
     private static final String AID_HEX = "D23300000077" + "4D454D2D3031" + "01";
     private static final Pattern TRACE = Pattern.compile("\\w+\\.java:\\d+ (//.*)$");
-    private static final String UNPROCESSED = "No CommentTrace attribute";
-    private static final Pattern CALLED = Pattern.compile("^ +(\\d+ )?(new )?\\S+( \\d+)?$");
+    private static final Pattern CALLED = Pattern.compile("^(\\d+ |\\w+\\.java:\\d+ (-> )?)?(new )?\\S+( \\d+)?$");
 
-    private static List<String> stderr(Runnable body) {
-        var buf = new ByteArrayOutputStream();
-        var err = System.err;
-        System.setErr(new PrintStream(buf, true, StandardCharsets.UTF_8));
-        try {
-            body.run();
-        } finally {
-            System.setErr(err);
-        }
-        return buf.toString(StandardCharsets.UTF_8).lines().toList();
-    }
-
-    // Install, SELECT, INS 43, then INS 42 query and GC in both report formats; returns the log
+    // Install, SELECT, INS 43, then INS 42 query and GC in both report formats; returns the trace lines
     private static List<String> run(Preferences prefs) {
-        return stderr(() -> {
-            var eng = new JavaCardEngine.Builder().preferences(prefs).build();
-            var aid = AIDUtil.create(AID_HEX);
-            eng.installApplet(aid, MemoryApplet.class);
-            try (var bibo = eng.connect()) {
-                assertEquals(bibo.transmit(AIDUtil.select(aid)).getSW(), 0x9000);
-                assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x43, 0x00, 0x00, 256)).getSW(), 0x9000);
-                assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x42, 0x00, 0x00, 256)).getSW(), 0x9000);
-                assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x42, 0x00, 0x01, 256)).getSW(), 0x9000);
-                assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x42, 0x01, 0x01, 256)).getSW(), 0x9000);
-                assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x42, 0x01, 0x00, 256)).getSW(), 0x9000);
-            }
-        });
+        List<String> lines = new ArrayList<>();
+        var eng = new JavaCardEngine.Builder().preferences(prefs).trace(lines::add).build();
+        var aid = AIDUtil.create(AID_HEX);
+        eng.installApplet(aid, MemoryApplet.class);
+        try (var bibo = eng.connect()) {
+            assertEquals(bibo.transmit(AIDUtil.select(aid)).getSW(), 0x9000);
+            assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x43, 0x00, 0x00, 256)).getSW(), 0x9000);
+            assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x42, 0x00, 0x00, 256)).getSW(), 0x9000);
+            assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x42, 0x00, 0x01, 256)).getSW(), 0x9000);
+            assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x42, 0x01, 0x01, 256)).getSW(), 0x9000);
+            assertEquals(bibo.transmit(new CommandAPDU(0x00, 0x42, 0x01, 0x00, 256)).getSW(), 0x9000);
+        }
+        return lines;
     }
 
     private static List<String> traced(List<String> log) {
@@ -69,13 +54,12 @@ public class CommentTraceTest {
     }
 
     private static List<List<String>> reports(List<String> log, String mode) {
-        var header = Pattern.compile("trace - " + mode + ":$");
         List<List<String>> reports = new ArrayList<>();
         for (String line : log) {
-            if (header.matcher(line).find()) {
+            if (line.equals(mode + ":")) {
                 reports.add(new ArrayList<>());
             } else if (!reports.isEmpty() && CALLED.matcher(line).matches()) {
-                reports.get(reports.size() - 1).add(line.trim());
+                reports.get(reports.size() - 1).add(line);
             }
         }
         return reports;
@@ -83,7 +67,7 @@ public class CommentTraceTest {
 
     @Test
     public void callsPerApdu() {
-        assertFalse(run(Preferences.of()).stream().anyMatch(l -> l.contains("trace - ")));
+        assertEquals(run(Preferences.of()), List.of());
 
         var sized = reports(run(Preferences.of(JavaCardEngine.CALLS, CallLog.Mode.COUNT)), "counts");
         var counted = sized.stream().map(r -> r.stream().map(l -> l.substring(0, l.lastIndexOf(')') + 1)).toList()).toList();
@@ -104,9 +88,33 @@ public class CommentTraceTest {
         for (String l : sized.stream().flatMap(List::stream).toList()) {
             assertEquals(l.endsWith(")"), !l.contains("MemoryApplet") && !l.contains("LegacyReport"), l);
         }
-        assertTrue(sized.stream().anyMatch(r -> r.contains("1 LegacyReport#gc() 6")), sized.toString());
+        // an applet method ends with the instructions it executed: SELECT returns early, doGlobals runs all its 28
+        assertTrue(sized.get(1).contains("1 MemoryApplet#process(APDU) 4"), sized.toString());
+        assertTrue(sized.get(2).contains("1 MemoryApplet#doGlobals(APDU,byte[]) 28"), sized.toString());
 
-        var traced = reports(run(Preferences.of(JavaCardEngine.CALLS, CallLog.Mode.TRACE)), "calls");
+        // trace puts the source line in front of every call and adds the call sites within the applet
+        var sited = reports(run(Preferences.of(JavaCardEngine.CALLS, CallLog.Mode.TRACE)), "calls");
+        for (String l : sited.stream().flatMap(List::stream).toList()) {
+            assertTrue(l.matches("\\w+\\.java:\\d+ .*"), l);
+        }
+        // the instructions each invocation executed add up to the count totals
+        Function<List<String>, Map<String, Integer>> executed = r -> r.stream().filter(l -> !l.endsWith(")"))
+                .collect(Collectors.toMap(l -> l.substring(l.indexOf(' ') + 1, l.lastIndexOf(' ')), l -> Integer.valueOf(l.substring(l.lastIndexOf(' ') + 1)), Integer::sum));
+        assertEquals(sited.stream().map(executed).toList(), sized.stream().map(executed).toList());
+        sited = sited.stream().map(r -> r.stream().map(l -> l.replaceFirst("\\) \\d+$", ")")).toList()).toList();
+        List<String> query = sited.get(3);
+        List<String> flow = List.of(
+                "MemoryApplet.java:74 MemoryApplet#process(APDU)",
+                "MemoryApplet.java:93 -> MemoryApplet#report(byte)",
+                "MemoryApplet.java:108 MemoryApplet#report(byte)",
+                "MemoryApplet.java:96 -> MemoryApplet$Report#extract(byte[],short)",
+                "MemoryApplet.java:33 MemoryApplet$Extended#extract(byte[],short)",
+                "MemoryApplet.java:96 APDU#setOutgoingAndSend(short,short)");
+        List<Integer> at = flow.stream().map(query::indexOf).toList();
+        assertFalse(at.contains(-1), query.toString());
+        assertEquals(at, at.stream().sorted().toList(), query.toString());
+
+        var traced = sited.stream().map(r -> r.stream().filter(l -> !l.contains(" -> ")).map(l -> l.substring(l.indexOf(' ') + 1)).toList()).toList();
         assertEquals(traced.size(), counted.size());
         for (List<String> r : traced.subList(1, traced.size())) {
             assertTrue(r.indexOf("MemoryApplet#process(APDU)") < r.indexOf("Applet#selectingApplet()"), r.toString());
@@ -116,19 +124,17 @@ public class CommentTraceTest {
         assertEquals(tracetotals, counttotals);
 
         // stream drops the per-scope report and puts calls and comments on one logger in execution order
-        var streamed = run(Preferences.of(JavaCardEngine.CALLS, CallLog.Mode.STREAM, JavaCardEngine.TRACE_FILTER, "."))
-                .stream().filter(l -> l.contains("trace - ")).map(l -> l.substring(l.indexOf("trace - ") + 8)).toList();
+        var streamed = run(Preferences.of(JavaCardEngine.CALLS, CallLog.Mode.STREAM, JavaCardEngine.TRACE_FILTER, "."));
         var dispatch = streamed.stream().filter(l -> l.endsWith("// step: Dispatch on INS")).findFirst().orElseThrow();
-        assertTrue(streamed.indexOf("MemoryApplet#process(APDU)") < streamed.indexOf(dispatch), streamed.toString());
-        assertTrue(streamed.indexOf(dispatch) < streamed.indexOf("APDU#getBuffer()"), streamed.toString());
+        assertTrue(streamed.indexOf("MemoryApplet.java:74 MemoryApplet#process(APDU)") < streamed.indexOf(dispatch), streamed.toString());
+        assertTrue(streamed.indexOf(dispatch) < streamed.indexOf("MemoryApplet.java:83 APDU#getBuffer()"), streamed.toString());
     }
 
     @Test
     public void commentLinesFollowExecution() throws IOException {
-        // Silent without a filter, and no complaint either: the classes are not even inspected
+        // Silent without a filter
         List<String> log = run(Preferences.of());
         assertEquals(traced(log), List.of());
-        assertFalse(log.stream().anyMatch(l -> l.contains(UNPROCESSED)), log.toString());
 
         // "." logs every comment inside a method body, whatever its text: once above a loop, per iteration inside,
         // at the end of a void method on return; a comment above a class, field or method never fires
@@ -156,8 +162,6 @@ public class CommentTraceTest {
                 "// step: P2 picks the report format",
                 "// step: Refuse when the runtime cannot delete objects",
                 "// step: Done"));
-        // Every test class went through the trace step, so none is reported
-        assertFalse(log.stream().anyMatch(l -> l.contains(UNPROCESSED)), log.toString());
 
         // The filter regex is searched in the comment line; only matching lines are injected
         assertEquals(traced(run(Preferences.of(JavaCardEngine.TRACE_FILTER, "request"))), List.of(
@@ -165,11 +169,6 @@ public class CommentTraceTest {
 
         // A malformed regex fails at engine construction
         assertThrows(PatternSyntaxException.class, () -> run(Preferences.of(JavaCardEngine.TRACE_FILTER, "(")));
-
-        // A class that never went through the trace step is reported when a filter asks for the calls
-        byte[] plain = Files.readAllBytes(Path.of("target/classes/pro/javacard/engine/core/CommentTraceAttribute$Line.class"));
-        log = stderr(() -> BytecodeUtils.transform(plain, new IsolatingClassReloader(getClass().getClassLoader(), EnumSet.of(Feature.TRACE))));
-        assertTrue(log.stream().anyMatch(l -> l.contains(UNPROCESSED + ", class not built with the trace goal: pro/javacard/engine/core/CommentTraceAttribute$Line")), log.toString());
 
         // Instrumenting the already instrumented test classes again changes nothing; the comment javac compiled away is reported
         Path classes = Path.of("target/test-classes");

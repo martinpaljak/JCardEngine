@@ -6,5 +6,7 @@ package pro.javacard.engine.core;
 public enum Feature {
     TRACE,
     CALLS,
+    // Executed instruction counts in CALLS, for the trace and count views
+    EXECUTED,
     FAULTY
 }

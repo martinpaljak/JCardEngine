@@ -35,6 +35,7 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.Semaphore;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
 /**
@@ -115,26 +116,34 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
 
     private final CallLog calls;
 
-    public Simulator(ClassLoader loader, GlobalPlatformEngine globalPlatform, FaultyConfig faultConfig, Preferences preferences) {
+    // The caller's trace sink, or null
+    private final Consumer<String> sink;
+
+    public Simulator(ClassLoader loader, GlobalPlatformEngine globalPlatform, FaultyConfig faultConfig, Preferences preferences, Consumer<String> sink) {
         this.transientMemory = new TransientMemory();
         this.globalPlatform = globalPlatform;
         this.currentAPDU = new CurrentAPDU(transientMemory);
         this.faultConfig = faultConfig;
         this.rng = preferences.valueOf(JavaCardEngine.RNG_SEED).<SecureRandom>map(DeterministicRandom::new).orElseGet(SecureRandom::new);
         this.trace = preferences.valueOf(JavaCardEngine.TRACE_FILTER).map(Pattern::compile).orElse(null);
-        this.calls = preferences.valueOf(JavaCardEngine.CALLS).map(CallLog::new).orElse(null);
+        this.sink = sink;
+        var mode = preferences.valueOf(JavaCardEngine.CALLS);
 
         var features = EnumSet.noneOf(Feature.class);
         if (trace != null) {
             features.add(Feature.TRACE);
         }
-        if (calls != null) {
+        if (mode.isPresent()) {
             features.add(Feature.CALLS);
+            if (mode.get() != CallLog.Mode.STREAM) {
+                features.add(Feature.EXECUTED);
+            }
         }
         if (faultConfig != null) {
             features.add(Feature.FAULTY);
         }
         this.classLoader = new IsolatingClassReloader(loader, features);
+        this.calls = mode.map(m -> CallLog.of(m, lines -> emit(sink, lines))).orElse(null);
     }
 
     @Override
@@ -166,7 +175,7 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
     private void endScope() {
         try {
             if (calls != null) {
-                calls.report(classLoader.sizes);
+                calls.report();
             }
         } finally {
             currentSimulator.remove();
@@ -251,22 +260,56 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
         return Hex.decode(DEFAULT_ATR);
     }
 
-    // Sink of the comment lines CommentTraceInterceptor injects into applet code
     private static final Logger tracelog = LoggerFactory.getLogger("pro.javacard.engine.trace");
 
+    // Trace output: the trace logger gets a block as one indented event, the sink one line at a time
+    private static void emit(Consumer<String> sink, List<String> lines) {
+        tracelog.info(String.join(System.lineSeparator() + "  ", lines));
+        if (sink != null) {
+            try {
+                lines.forEach(sink);
+            } catch (RuntimeException e) {
+                log.warn("Trace sink failed", e);
+            }
+        }
+    }
+
+    // Sink of the comment lines CommentTraceInterceptor injects into applet code
     @SuppressWarnings("unused") // used from intercept
     public static void __trace(String line) {
         Simulator current = currentSimulator.get();
         if (current != null && current.trace != null && current.trace.matcher(line).find()) {
-            tracelog.info(line);
+            emit(current.sink, List.of(line));
         }
     }
 
     @SuppressWarnings("unused") // used from intercept
-    public static void __call(String label) {
+    public static int __enter(String file, int line, String label) {
+        Simulator current = currentSimulator.get();
+        return current != null && current.calls != null ? current.calls.enter(file, line, label) : 0;
+    }
+
+    @SuppressWarnings("unused") // used from intercept
+    public static void __ran(int token, int n) {
         Simulator current = currentSimulator.get();
         if (current != null && current.calls != null) {
-            current.calls.record(label);
+            current.calls.ran(token, n);
+        }
+    }
+
+    @SuppressWarnings("unused") // used from intercept
+    public static void __call(String file, int line, String label) {
+        Simulator current = currentSimulator.get();
+        if (current != null && current.calls != null) {
+            current.calls.call(file, line, label);
+        }
+    }
+
+    @SuppressWarnings("unused") // used from intercept
+    public static void __site(String file, int line, String label) {
+        Simulator current = currentSimulator.get();
+        if (current != null && current.calls != null) {
+            current.calls.site(file, line, label);
         }
     }
 

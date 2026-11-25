@@ -27,6 +27,11 @@ public final class BytecodeUtils {
         ClassReader classReader = new ClassReader(classBytes);
         ClassWriter classWriter = new CustomClassWriter(classReader, ClassWriter.COMPUTE_MAXS | ClassWriter.COMPUTE_FRAMES, loader);
 
+        // Built inside out; a class passes through the interceptors in this order:
+        // - Call
+        // - FaultInjection: its rewritten jumps pass through CommentTrace's loop-head redirect
+        // - CommentTrace
+        // - MemoryAllocation
         ClassVisitor chain = new MemoryAllocationInterceptor(classWriter);
         if (loader.features.contains(Feature.TRACE)) {
             chain = new CommentTraceInterceptor(chain);
