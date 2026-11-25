@@ -8,9 +8,12 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Analyzes bytecode to find all packages referenced by a class and its same-package dependencies. Uses ASM to extract
@@ -22,11 +25,31 @@ public class DependencyAnalyzer {
 
     private static final Logger log = LoggerFactory.getLogger(DependencyAnalyzer.class);
 
+    // Name spaces of the platform API: code that is on the card before any applet
+    private static final List<String> PLATFORM = List.of("java", "javacard", "javacardx", "org.globalplatform");
+
+    static boolean platform(String pkg) {
+        return PLATFORM.stream().anyMatch(p -> pkg.equals(p) || pkg.startsWith(p + "."));
+    }
+
+    // What the applet is on a card: its own package and every package it reaches, directly or through
+    // another of these packages, that is not platform API
+    public static Set<String> getCardPackages(Class<?> applet) {
+        Set<String> packages = new LinkedHashSet<>();
+        try {
+            collectPackages(applet.getName(), applet.getClassLoader(), packages, new HashSet<>(), pkg -> !platform(pkg));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        packages.removeIf(DependencyAnalyzer::platform);
+        return packages;
+    }
+
     public static Set<String> getAllPackages(Class<?> someClass) {
         Set<String> packages = new LinkedHashSet<>();
         Set<String> visited = new HashSet<>();
         try {
-            collectPackages(someClass.getName(), someClass.getClassLoader(), packages, visited);
+            collectPackages(someClass.getName(), someClass.getClassLoader(), packages, visited, someClass.getPackageName()::equals);
         } catch (IOException e) {
             log.error("Failed to collect packages for {}", someClass.getName(), e);
         }
@@ -35,7 +58,7 @@ public class DependencyAnalyzer {
         return packages;
     }
 
-    private static void collectPackages(String className, ClassLoader classLoader, Set<String> packages, Set<String> visited) throws IOException {
+    private static void collectPackages(String className, ClassLoader classLoader, Set<String> packages, Set<String> visited, Predicate<String> follow) throws IOException {
         String pkg = getPackage(className);
         if (visited.contains(className) || pkg == null) {
             return;
@@ -58,10 +81,9 @@ public class DependencyAnalyzer {
         for (String dep : deps) {
             String depPkg = getPackage(dep);
             if (depPkg != null) {
-                // Only recurse into classes from the SAME package (applet's own code)
-                // For other packages, just record the package reference
-                if (depPkg.equals(pkg)) {
-                    collectPackages(dep, classLoader, packages, visited);
+                // Other packages are only recorded
+                if (follow.test(depPkg)) {
+                    collectPackages(dep, classLoader, packages, visited, follow);
                 } else {
                     packages.add(depPkg);
                 }

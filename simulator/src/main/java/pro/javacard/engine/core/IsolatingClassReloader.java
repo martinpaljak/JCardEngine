@@ -13,22 +13,21 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * A custom class loader that creates isolated copies of specified package classes to prevent sharing of static fields
- * between simulator instances. Classes matching registered isolation patterns are loaded and bytecode-transformed
- * independently instead of being delegated to the parent class loader, ensuring each simulator instance has its own
- * class definitions.
+ * The class loader of one card. It holds its own copy of every class in the packages of the installed applets, so
+ * each card has one set of static fields for its applet and library packages (JCRE 6.1.6). The copies are
+ * bytecode-transformed as they load.
  */
+// TODO: one loader per card: statics outlive a package DELETE (JCRE 11.3.4.3), and an exposed applet shares no library or Shareable interface class with the isolated ones
 public final class IsolatingClassReloader extends SecureClassLoader {
     private static final Logger log = LoggerFactory.getLogger(IsolatingClassReloader.class);
 
     private final Set<String> isolated = new HashSet<>();
     final EnumSet<Feature> features;
 
+    // Isolates the packages of the applet, its own and the ones DependencyAnalyzer finds, and loads its copy
     public Class<?> reloadAndIsolate(Class<?> clazz) throws ClassNotFoundException {
-        // Add package to isolated list
         isolated.add(clazz.getPackageName());
-
-        // Re-load class
+        isolated.addAll(DependencyAnalyzer.getCardPackages(clazz));
         return loadClass(clazz.getName(), false);
     }
 
@@ -38,6 +37,10 @@ public final class IsolatingClassReloader extends SecureClassLoader {
     }
 
     boolean isolates(String type) {
+        // Array types have package "", same as default-package applets
+        if (type.startsWith("[")) {
+            return false;
+        }
         return isolated.contains(pkgname(type.replace('/', '.')));
     }
 
