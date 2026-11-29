@@ -5,7 +5,7 @@
     <parent>
         <groupId>pro.javacard</groupId>
         <artifactId>jcardengine-package</artifactId>
-        <version>26.09.15-SNAPSHOT</version>
+        <version>26.11.29-SNAPSHOT</version>
     </parent>
     <artifactId>jcardengine</artifactId>
     <name>JCardEngine - JavaCard Simulator</name>
@@ -98,14 +98,10 @@
         </dependency>
         <!-- Faulty config parser -->
         <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-databind</artifactId>
-            <version>2.22.3</version>
-        </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.dataformat</groupId>
+            <groupId>tools.jackson.dataformat</groupId>
             <artifactId>jackson-dataformat-yaml</artifactId>
-            <version>2.22.3</version>
+            <version>3.3.0</version>
+            <scope>test</scope>
         </dependency>
         <!-- unit tests -->
         <!-- CardBIBO: wraps a PC/SC Card as a BIBO for CryptoParityTest's reader backend -->
