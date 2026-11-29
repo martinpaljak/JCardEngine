@@ -825,9 +825,7 @@ public class SecurityDomainApplet extends Applet {
     }
 
     // PUT KEY (GPC v2.3.1 11.8). P1 = 0 adds a new KVN, else replaces that KVN.
-    // Body: new_KVN | one or more key blocks (gp-pro sends ENC/MAC/DEK in one APDU), each block:
-    //   AES  88 | block_len | actual_key_len | cgram | kcv_len | kcv
-    //   DES3 80 | block_len | cgram | kcv_len | kcv
+    // Body: new_KVN | one or more key blocks (gp-pro sends ENC/MAC/DEK in one APDU)
     // Response: new_KVN | one 3-byte KCV per key in command order.
     private void handlePutKey(APDU apdu, byte[] buffer, byte[] payload) {
         var sim = Simulator.current();
@@ -946,27 +944,22 @@ public class SecurityDomainApplet extends Applet {
         byte type = bb.get();
         int blockLen = bb.get() & 0xFF;
 
-        int actualKeyLen;
-        int cgramLen;
-        if (type == KeySet.TYPE_AES) {
-            // GPC v2.3.1 11.8.2.3.2 / Table 11-70 ("Format of Key Component Block - Padding Present"):
-            // blockLen = cgramLen + 1 (the +1 is the actual_key_len byte preceding the encrypted block).
-            if (blockLen < 1) {
-                ISOException.throwIt(ISO7816.SW_WRONG_DATA);
-            }
-            if (!bb.hasRemaining()) {
-                ISOException.throwIt(ISO7816.SW_WRONG_DATA);
-            }
-            actualKeyLen = bb.get() & 0xFF;
-            cgramLen = blockLen - 1;
-        } else if (type == KeySet.TYPE_DES3) {
-            // GPC v2.3.1 11.8.2.3.2 / Table 11-71 ("Format of Key Component Block - Padding Not Present"):
-            // plaintext is the full block, no length prefix.
-            cgramLen = blockLen;
-            actualKeyLen = blockLen;
-        } else {
+        if (type != KeySet.TYPE_AES && type != KeySet.TYPE_DES3) {
             ISOException.throwIt(ISO7816.SW_WRONG_DATA);
-            return null;
+        }
+        int cipherBlock = sc instanceof SCP03SecureChannel ? 16 : 8;
+        boolean prefixed = blockLen % cipherBlock != 0;
+        if (prefixed && !bb.hasRemaining()) {
+            ISOException.throwIt(ISO7816.SW_WRONG_DATA);
+        }
+        int actualKeyLen = prefixed ? bb.get() & 0xFF : blockLen;
+        int cgramLen = prefixed ? blockLen - 1 : blockLen;
+        if (actualKeyLen == 0 || actualKeyLen > cgramLen) {
+            ISOException.throwIt(ISO7816.SW_WRONG_DATA);
+        }
+        // XXX: maybe be strict
+        if (prefixed != (cipherBlock == 16 || actualKeyLen != cgramLen)) {
+            log.warn("PUT KEY: key length byte does not match DEK type");
         }
 
         if (bb.remaining() < cgramLen + 1) {
