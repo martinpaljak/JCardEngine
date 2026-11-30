@@ -155,15 +155,22 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
 
     // Use in try-with-resources block to have this simulator instance as current simulator
     public CurrentSimulator asCurrent() {
+        // A thread has one current engine at a time: an engine call from inside an engine call is a programming error
+        if (currentSimulator.get() != null) {
+            throw new IllegalStateException("Engine call inside an engine call");
+        }
         currentSimulator.set(this);
         return this::endScope;
     }
 
     private void endScope() {
-        if (calls != null) {
-            calls.report(classLoader.sizes);
+        try {
+            if (calls != null) {
+                calls.report(classLoader.sizes);
+            }
+        } finally {
+            currentSimulator.remove();
         }
-        currentSimulator.remove();
     }
 
     @Override
@@ -250,7 +257,7 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
     @SuppressWarnings("unused") // used from intercept
     public static void __trace(String line) {
         Simulator current = currentSimulator.get();
-        if (current != null && current.trace.matcher(line).find()) {
+        if (current != null && current.trace != null && current.trace.matcher(line).find()) {
             tracelog.info(line);
         }
     }
@@ -258,7 +265,7 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
     @SuppressWarnings("unused") // used from intercept
     public static void __call(String label) {
         Simulator current = currentSimulator.get();
-        if (current != null) {
+        if (current != null && current.calls != null) {
             current.calls.record(label);
         }
     }
@@ -1116,7 +1123,7 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
 
     @SuppressWarnings("unused") // used from intercept
     public static boolean[] __get_branch_flips() {
-        var current = currentSimulator.get();
+        var current = (Simulator) current();
         var className = getCallingClassName();
         var r = current.branch_flips.computeIfAbsent(className, k -> new boolean[MAX_LINE_NUMBER]);
         return r;
@@ -1124,7 +1131,7 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
 
     @SuppressWarnings("unused") // used from intercept
     public static int[] __get_switch_flips() {
-        var current = currentSimulator.get();
+        var current = (Simulator) current();
         var className = getCallingClassName();
         var r = current.switch_flips.computeIfAbsent(className, k -> new int[MAX_LINE_NUMBER]);
         return r;

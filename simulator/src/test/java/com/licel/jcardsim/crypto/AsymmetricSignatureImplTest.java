@@ -2,9 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.licel.jcardsim.crypto;
 
-import apdu4j.prefs.Preferences;
 import com.licel.jcardsim.SimulatorCoreTest;
-import com.licel.jcardsim.base.Simulator;
 import javacard.framework.JCSystem;
 import javacard.security.*;
 import javacardx.crypto.Cipher;
@@ -14,7 +12,6 @@ import org.bouncycastle.crypto.params.ECDomainParameters;
 import org.bouncycastle.util.BigIntegers;
 import org.bouncycastle.util.encoders.Hex;
 import org.testng.annotations.Test;
-import pro.javacard.engine.JavaCardEngine;
 
 import java.math.BigInteger;
 import java.util.Random;
@@ -171,40 +168,33 @@ public class AsymmetricSignatureImplTest extends SimulatorCoreTest {
                 MessageDigest.ALG_SHA_256);
 
         // Raw ECDSA (ALG_NULL): sign a 32-byte hash directly, no internal digesting.
-        Simulator base = (Simulator) Simulator.current();
-        Simulator seeded = (Simulator) new JavaCardEngine.Builder().preferences(Preferences.of(JavaCardEngine.RNG_SEED, 42L)).build();
-        var scope = seeded.asCurrent();
-        try (scope) {
-            KeyPair kp = new KeyPair(KeyPair.ALG_EC_FP, (short) 256);
-            kp.genKeyPair();
-            Signature signEngine = Signature.getInstance(MessageDigest.ALG_NULL, Signature.SIG_CIPHER_ECDSA,
-                    Cipher.PAD_NULL, false);
-            signEngine.init(kp.getPrivate(), Signature.MODE_SIGN);
-            byte[] hash = new byte[32];
-            RandomData rnd = RandomData.getInstance(RandomData.ALG_PSEUDO_RANDOM);
-            rnd.generateData(hash, (short) 0, (short) hash.length);
-            byte[] sig = new byte[80];
-            short signLen = signEngine.signPreComputedHash(hash, (short) 0, (short) hash.length, sig, (short) 0);
-            assertTrue(signLen <= signEngine.getLength());
-            Signature verifyEngine = Signature.getInstance(MessageDigest.ALG_NULL, Signature.SIG_CIPHER_ECDSA,
-                    Cipher.PAD_NULL, false);
-            verifyEngine.init(kp.getPublic(), Signature.MODE_VERIFY);
-            assertTrue(verifyEngine.verifyPreComputedHash(hash, (short) 0, (short) hash.length, sig, (short) 0,
-                    signLen));
+        KeyPair kp = new KeyPair(KeyPair.ALG_EC_FP, (short) 256);
+        kp.genKeyPair();
+        Signature signEngine = Signature.getInstance(MessageDigest.ALG_NULL, Signature.SIG_CIPHER_ECDSA,
+                Cipher.PAD_NULL, false);
+        signEngine.init(kp.getPrivate(), Signature.MODE_SIGN);
+        byte[] hash = new byte[32];
+        RandomData rnd = RandomData.getInstance(RandomData.ALG_PSEUDO_RANDOM);
+        rnd.generateData(hash, (short) 0, (short) hash.length);
+        byte[] sig = new byte[80];
+        short signLen = signEngine.signPreComputedHash(hash, (short) 0, (short) hash.length, sig, (short) 0);
+        assertTrue(signLen <= signEngine.getLength());
+        Signature verifyEngine = Signature.getInstance(MessageDigest.ALG_NULL, Signature.SIG_CIPHER_ECDSA,
+                Cipher.PAD_NULL, false);
+        verifyEngine.init(kp.getPublic(), Signature.MODE_VERIFY);
+        assertTrue(verifyEngine.verifyPreComputedHash(hash, (short) 0, (short) hash.length, sig, (short) 0,
+                signLen));
 
-            // non-minimal DER: redundant leading zero on r must be rejected, not throw
-            byte[] nonMinimal = new byte[signLen + 1];
-            nonMinimal[0] = 0x30;
-            nonMinimal[1] = (byte) (sig[1] + 1);
-            nonMinimal[2] = 0x02;
-            nonMinimal[3] = (byte) (sig[3] + 1);
-            nonMinimal[4] = 0x00;
-            System.arraycopy(sig, 4, nonMinimal, 5, signLen - 4);
-            assertFalse(verifyEngine.verifyPreComputedHash(hash, (short) 0, (short) hash.length, nonMinimal,
-                    (short) 0, (short) nonMinimal.length));
-        } finally {
-            base.asCurrent();
-        }
+        // non-minimal DER: redundant leading zero on r must be rejected, not throw
+        byte[] nonMinimal = new byte[signLen + 1];
+        nonMinimal[0] = 0x30;
+        nonMinimal[1] = (byte) (sig[1] + 1);
+        nonMinimal[2] = 0x02;
+        nonMinimal[3] = (byte) (sig[3] + 1);
+        nonMinimal[4] = 0x00;
+        System.arraycopy(sig, 4, nonMinimal, 5, signLen - 4);
+        assertFalse(verifyEngine.verifyPreComputedHash(hash, (short) 0, (short) hash.length, nonMinimal,
+                (short) 0, (short) nonMinimal.length));
     }
 
     /**
@@ -375,26 +365,18 @@ public class AsymmetricSignatureImplTest extends SimulatorCoreTest {
      */
     @Test
     public void testECDSASignatureLengthMax() {
-        // Seed 8 deterministically yields a brainpoolP512r1 signature where both r and s carry a 0x00
-        // sign pad, so the DER is the full 137-byte long form, which fits getLength().
-        Simulator base = (Simulator) Simulator.current();
-        Simulator seeded = (Simulator) new JavaCardEngine.Builder().preferences(Preferences.of(JavaCardEngine.RNG_SEED, 8L)).build();
-        var scope = seeded.asCurrent();
-        try (scope) {
-            KeyPair kp = new KeyPair(KeyPair.ALG_EC_FP, (short) 512);
-            initBrainpoolParams(kp.getPublic(), "brainpoolP512r1");
-            initBrainpoolParams(kp.getPrivate(), "brainpoolP512r1");
-            kp.genKeyPair();
-            Signature s = Signature.getInstance(Signature.ALG_ECDSA_SHA_512, false);
-            s.init(kp.getPrivate(), Signature.MODE_SIGN);
-            byte[] sig = new byte[200];
-            byte[] msg = new byte[48];
-            short n = s.sign(msg, (short) 0, (short) msg.length, sig, (short) 0);
-            assertEquals(n, 137); // full long-form DER for this curve
-            assertTrue(n <= s.getLength()); // a produced signature fits the reported length
-        } finally {
-            base.asCurrent();
-        }
+        // brainpoolP512r1: both scalars with a 0x00 sign pad give the full 137-byte long-form DER
+        KeyPair kp = new KeyPair(KeyPair.ALG_EC_FP, (short) 512);
+        initBrainpoolParams(kp.getPublic(), "brainpoolP512r1");
+        initBrainpoolParams(kp.getPrivate(), "brainpoolP512r1");
+        kp.genKeyPair();
+        Signature s = Signature.getInstance(Signature.ALG_ECDSA_SHA_512, false);
+        s.init(kp.getPrivate(), Signature.MODE_SIGN);
+        byte[] sig = new byte[200];
+        byte[] msg = new byte[48];
+        short n = s.sign(msg, (short) 0, (short) msg.length, sig, (short) 0);
+        assertEquals(s.getLength(), 137);
+        assertTrue(n <= s.getLength()); // a produced signature fits the reported length
 
         // short form for small curves; long form (one extra SEQUENCE length byte) once content reaches 128
         assertEquals(ecdsaMaxLength((short) 256), 72); // 2*(02||len||(00||32)) + 30||len

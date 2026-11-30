@@ -228,7 +228,7 @@ public class KeyManagementTest {
         // before MAC-checking and decrypting. Storing the key end-to-end thus exercises chaining.
         try (var bibo = sim.connect()) {
             var gp = openIsd(bibo, EnumSet.of(GPSession.APDUMode.MAC, GPSession.APDUMode.ENC));
-            gp.putKey(pair.getPublic(), DM_TOKEN_KVN, false);
+            gp.putKey(pair.getPublic(), DM_TOKEN_KVN, 0x01, false);
             var kit = gp.getKeyInfoTemplate();
             var rsa = kit.stream().filter(k -> k.getVersion() == DM_TOKEN_KVN).findFirst().orElseThrow();
             assertEquals(rsa.getType(), GPKeyInfo.GPKey.RSA_PUB_N);
@@ -242,7 +242,7 @@ public class KeyManagementTest {
         // proves SCP still opens with the factory keys after the chained loads.
         try (var bibo = sim.connect()) {
             var gp = openIsd(bibo, EnumSet.of(GPSession.APDUMode.MAC));
-            gp.putKey(kpg.generateKeyPair().getPublic(), DM_TOKEN_KVN + 1, false);
+            gp.putKey(kpg.generateKeyPair().getPublic(), DM_TOKEN_KVN + 1, 0x01, false);
             var rsa = gp.getKeyInfoTemplate().stream().filter(k -> k.getVersion() == DM_TOKEN_KVN + 1).findFirst().orElseThrow();
             assertEquals(rsa.getType(), GPKeyInfo.GPKey.RSA_PUB_N);
         }

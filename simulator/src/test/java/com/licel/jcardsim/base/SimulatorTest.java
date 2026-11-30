@@ -3,16 +3,20 @@
 package com.licel.jcardsim.base;
 
 import apdu4j.core.CommandAPDU;
+import apdu4j.prefs.Preferences;
 import com.licel.jcardsim.samples.*;
 import com.licel.jcardsim.utils.AIDUtil;
 import javacard.framework.AID;
 import javacard.framework.Applet;
 import javacard.framework.ISO7816;
 import javacard.framework.Util;
+import javacard.security.RandomData;
 import org.bouncycastle.util.encoders.Hex;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.JavaCardEngineException;
+
+import java.util.Arrays;
 
 import static org.testng.Assert.*;
 
@@ -246,5 +250,43 @@ public class SimulatorTest {
             assertEquals(result.getSW(), 0x9001);
         }
         assertThrows(JavaCardEngineException.class, () -> sim.deleteApplet(TEST_APPLET_AID));
+    }
+
+    // GH #20: building a card with the jcardengine.rng.seed preference seeds the per-card RNG, so
+    // RandomData output is fully reproducible. Same seed -> identical stream; different/no seed -> differs.
+    @Test
+    @SuppressWarnings("deprecation") // ALG_SECURE_RANDOM
+    public void testSeededRngIsDeterministic() {
+        // Two cards built with the SAME seed produce identical RandomData output, plus an exact vector.
+        byte[] a = generateSeeded(0x0102030405060708L);
+        byte[] b = generateSeeded(0x0102030405060708L);
+        assertEquals(b, a);
+        // Exact byte vector for seed 0x0102030405060708 (DigestRandomGenerator over SHA-1, GH #20 path).
+        assertEquals(Hex.toHexString(a), "935299e79c4cca58");
+
+        // A different seed yields a different stream.
+        byte[] c = generateSeeded(0x1122334455667788L);
+        assertFalse(Arrays.equals(a, c));
+
+        // An unseeded card uses a real SecureRandom, so it differs from the seeded stream too.
+        var unseeded = (Simulator) new JavaCardEngine.Builder().build();
+        var scope = unseeded.asCurrent();
+        try (scope) {
+            byte[] d = new byte[8];
+            RandomData.getInstance(RandomData.ALG_SECURE_RANDOM).generateData(d, (short) 0, (short) d.length);
+            assertFalse(Arrays.equals(a, d));
+        }
+    }
+
+    @SuppressWarnings("deprecation") // ALG_SECURE_RANDOM
+    private static byte[] generateSeeded(long seed) {
+        var prefs = Preferences.of().with(JavaCardEngine.RNG_SEED, seed);
+        var sim = (Simulator) new JavaCardEngine.Builder().preferences(prefs).build();
+        var scope = sim.asCurrent();
+        try (scope) {
+            byte[] out = new byte[8];
+            RandomData.getInstance(RandomData.ALG_SECURE_RANDOM).generateData(out, (short) 0, (short) out.length);
+            return out;
+        }
     }
 }
