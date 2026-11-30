@@ -8,7 +8,6 @@ import javacard.security.*;
 import javacardx.crypto.Cipher;
 import org.bouncycastle.asn1.teletrust.TeleTrusTNamedCurves;
 import org.bouncycastle.asn1.x9.X9ECParameters;
-import org.bouncycastle.crypto.params.ECDomainParameters;
 import org.bouncycastle.util.BigIntegers;
 import org.bouncycastle.util.encoders.Hex;
 import org.testng.annotations.Test;
@@ -332,6 +331,9 @@ public class AsymmetricSignatureImplTest extends SimulatorCoreTest {
 
         // brainpools need to be initialized separately
         initBrainpoolParams(sharedDomain, initParams);
+        // the parameters object holds a curve and no key value
+        assertTrue(sharedDomain.isInitialized());
+        assertFalse(sharedDomain instanceof PublicKey);
 
         kp.genKeyPair();
 
@@ -365,7 +367,7 @@ public class AsymmetricSignatureImplTest extends SimulatorCoreTest {
      */
     @Test
     public void testECDSASignatureLengthMax() {
-        // brainpoolP512r1: both scalars with a 0x00 sign pad give the full 137-byte long-form DER
+        // brainpoolP512r1: the maximum, with a 0x00 sign pad on both scalars, is the 137-byte long-form DER
         KeyPair kp = new KeyPair(KeyPair.ALG_EC_FP, (short) 512);
         initBrainpoolParams(kp.getPublic(), "brainpoolP512r1");
         initBrainpoolParams(kp.getPrivate(), "brainpoolP512r1");
@@ -391,14 +393,22 @@ public class AsymmetricSignatureImplTest extends SimulatorCoreTest {
         return s.getLength();
     }
 
-    private static void initBrainpoolParams(Key key, String initParams) {
+    // Loads a brainpool curve through the ECKey setters. The cofactor stays unset: a key is initialized without it.
+    static void initBrainpoolParams(Key key, String initParams) {
         if (initParams != null && initParams.startsWith("brainpool")) {
-            X9ECParameters x9params = TeleTrusTNamedCurves.getByName(initParams);
-            ECDomainParameters params = new ECDomainParameters(
-                    x9params.getCurve(),
-                    x9params.getG(), // G
-                    x9params.getN(), x9params.getH(), x9params.getSeed());
-            ((ECKeyImpl) key).domain.setDomainParameters(params);
+            X9ECParameters curve = TeleTrusTNamedCurves.getByName(initParams);
+            int length = (curve.getCurve().getFieldSize() + 7) / 8;
+            ECKey eckey = (ECKey) key;
+            byte[] field = BigIntegers.asUnsignedByteArray(length, curve.getCurve().getField().getCharacteristic());
+            eckey.setFieldFP(field, (short) 0, (short) field.length);
+            byte[] a = BigIntegers.asUnsignedByteArray(length, curve.getCurve().getA().toBigInteger());
+            eckey.setA(a, (short) 0, (short) a.length);
+            byte[] b = BigIntegers.asUnsignedByteArray(length, curve.getCurve().getB().toBigInteger());
+            eckey.setB(b, (short) 0, (short) b.length);
+            byte[] g = curve.getG().getEncoded(false);
+            eckey.setG(g, (short) 0, (short) g.length);
+            byte[] r = BigIntegers.asUnsignedByteArray(curve.getN());
+            eckey.setR(r, (short) 0, (short) r.length);
         }
     }
 

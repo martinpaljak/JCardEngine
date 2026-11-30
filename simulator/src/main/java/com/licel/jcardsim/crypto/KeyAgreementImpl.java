@@ -94,6 +94,10 @@ public final class KeyAgreementImpl extends KeyAgreement {
         if (!keyMatches) {
             CryptoException.throwIt(CryptoException.ILLEGAL_VALUE);
         }
+        if (spec == KaAlg.EC_SVDP_DHC || spec == KaAlg.EC_SVDP_DHC_PLAIN) {
+            // ECKey.setK: ALG_EC_SVDP_DHC requires the cofactor; getK throws UNINITIALIZED_KEY without it
+            ((ECPrivateKey) privateKey).getK();
+        }
         engine.init(((KeyWithParameters) privateKey).getParameters());
         this.privateKey = privateKey;
     }

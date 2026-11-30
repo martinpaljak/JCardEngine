@@ -7,14 +7,13 @@ import javacard.framework.JCSystem;
 import javacard.security.CryptoException;
 import javacard.security.ECPrivateKey;
 import javacard.security.ECPublicKey;
+import javacard.security.Key;
 import javacard.security.KeyBuilder;
 import javacard.security.KeyPair;
 import org.bouncycastle.crypto.params.ECKeyGenerationParameters;
-import org.bouncycastle.crypto.params.ECPrivateKeyParameters;
 import org.bouncycastle.math.ec.ECCurve;
 import org.testng.annotations.Test;
 
-import java.math.BigInteger;
 import java.security.SecureRandom;
 
 import static org.testng.Assert.*;
@@ -84,13 +83,13 @@ public class ECKeyImplTest extends SimulatorCoreTest {
      */
     @Test
     public void testSharedPrivateScalarVerbatim() {
-        ECKeyImpl domain = new ECPublicKeyImpl(KeyBuilder.TYPE_EC_FP_PUBLIC, KeyBuilder.LENGTH_EC_FP_256, JCSystem.MEMORY_TYPE_PERSISTENT);
-        ECPrivateKeyImpl key = new ECPrivateKeyImpl(KeyBuilder.TYPE_EC_FP_PRIVATE, KeyBuilder.LENGTH_EC_FP_256,
-                JCSystem.MEMORY_TYPE_PERSISTENT, domain);
-        // a tiny scalar reads back at its own one-byte length, not the 32-byte secp256r1 order
-        key.setParameters(new ECPrivateKeyParameters(BigInteger.valueOf(0x42), domain.getDomainParameters()));
+        Key domain = KeyBuilder.buildKey(KeyBuilder.ALG_TYPE_EC_FP_PARAMETERS, JCSystem.MEMORY_TYPE_PERSISTENT, KeyBuilder.LENGTH_EC_FP_256, false);
+        ECPrivateKey key = (ECPrivateKey) KeyBuilder.buildKeyWithSharedDomain(KeyBuilder.ALG_TYPE_EC_FP_PRIVATE, JCSystem.MEMORY_TYPE_PERSISTENT, domain, false);
+        // a one-byte scalar reads back at its own length, not the 32-byte secp256r1 order
+        key.setS(new byte[]{0x42}, (short) 0, (short) 1);
         byte[] buf = new byte[32];
         assertEquals(key.getS(buf, (short) 0), 1);
+        assertEquals(buf[0], 0x42);
     }
 
 }

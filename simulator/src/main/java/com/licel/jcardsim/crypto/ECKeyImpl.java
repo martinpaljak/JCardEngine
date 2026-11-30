@@ -23,10 +23,10 @@ public abstract class ECKeyImpl extends KeyWithParameters implements ECKey {
         this.ownsDomain = true;
     }
 
-    public ECKeyImpl(byte keyType, short keySize, byte memoryType, ECKeyImpl shared) {
+    ECKeyImpl(byte keyType, short keySize, byte memoryType, ECDomain shared) {
         super(keyType, keySize, memoryType);
-        // borrows domain from sibling; domain parameters set on any peer are visible to all
-        this.domain = shared.domain;
+        // borrows the parameters object; domain parameters set on any peer are visible to all
+        this.domain = shared;
         this.ownsDomain = false;
     }
 
@@ -34,7 +34,7 @@ public abstract class ECKeyImpl extends KeyWithParameters implements ECKey {
     public void clearKey() {
         // borrowed domain is still in use by sibling keys; only the owner clears it
         if (ownsDomain) {
-            domain.clear();
+            domain.clearKey();
         }
     }
 
@@ -131,22 +131,6 @@ public abstract class ECKeyImpl extends KeyWithParameters implements ECKey {
 
     @Override
     public void copyDomainParametersFrom(ECKey eckey) throws CryptoException {
-        // ECKey interface exposes no getter for the F2M field, so the source must be an ECKeyImpl.
-        ECKeyImpl src = unwrap(eckey);
-        if (src == null) {
-            CryptoException.throwIt(CryptoException.ILLEGAL_VALUE);
-            return;
-        }
-        if (!src.domain.isInitialized()) {
-            CryptoException.throwIt(CryptoException.UNINITIALIZED_KEY);
-        }
-        domain.copyFrom(src.domain);
-    }
-
-    private static ECKeyImpl unwrap(ECKey key) {
-        if (key instanceof ECKeyImpl impl) {
-            return impl;
-        }
-        return null;
+        domain.copyDomainParametersFrom(eckey);
     }
 }

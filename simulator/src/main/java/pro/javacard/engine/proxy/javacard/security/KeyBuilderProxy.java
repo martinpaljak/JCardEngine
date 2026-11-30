@@ -37,13 +37,15 @@ public class KeyBuilderProxy {
             case ALG_TYPE_DSA_PRIVATE:
                 return new DSAPrivateKeyImpl(keyLength, keyMemoryType);
             case ALG_TYPE_EC_FP_PUBLIC:
-            case ALG_TYPE_EC_FP_PARAMETERS:
                 return new ECPublicKeyImpl(TYPE_EC_FP_PUBLIC, keyLength, keyMemoryType);
+            case ALG_TYPE_EC_FP_PARAMETERS:
+                return new ECDomain(TYPE_EC_FP_PUBLIC, keyLength, keyMemoryType);
             case ALG_TYPE_EC_FP_PRIVATE:
                 return new ECPrivateKeyImpl(TYPE_EC_FP_PRIVATE, keyLength, keyMemoryType);
             case ALG_TYPE_EC_F2M_PUBLIC:
-            case ALG_TYPE_EC_F2M_PARAMETERS:
                 return new ECPublicKeyImpl(TYPE_EC_F2M_PUBLIC, keyLength, keyMemoryType);
+            case ALG_TYPE_EC_F2M_PARAMETERS:
+                return new ECDomain(TYPE_EC_F2M_PUBLIC, keyLength, keyMemoryType);
             case ALG_TYPE_EC_F2M_PRIVATE:
                 return new ECPrivateKeyImpl(TYPE_EC_F2M_PRIVATE, keyLength, keyMemoryType);
             case ALG_TYPE_DH_PUBLIC:
@@ -66,31 +68,20 @@ public class KeyBuilderProxy {
     }
 
     public static Key buildKeyWithSharedDomain(byte algorithmicKeyType, byte keyMemoryType, Key domainParameters, boolean keyEncryption) throws CryptoException {
-        if (keyEncryption) {
+        // Only a parameters object shares its domain
+        if (keyEncryption || !(domainParameters instanceof ECDomain domain)) {
             CryptoException.throwIt(CryptoException.NO_SUCH_ALGORITHM);
+            return null;
         }
-        ECKeyImpl domain = (ECKeyImpl) domainParameters;
-        switch (algorithmicKeyType) {
-            case ALG_TYPE_EC_FP_PRIVATE:
-                return new ECPrivateKeyImpl(TYPE_EC_FP_PRIVATE, domain.getSize(), keyMemoryType, domain);
-            case ALG_TYPE_EC_FP_PUBLIC:
-            case ALG_TYPE_EC_FP_PARAMETERS:
-                return new ECPublicKeyImpl(TYPE_EC_FP_PUBLIC, domain.getSize(), keyMemoryType, domain);
-            case ALG_TYPE_EC_F2M_PRIVATE:
-                return new ECPrivateKeyImpl(TYPE_EC_F2M_PRIVATE, domain.getSize(), keyMemoryType, domain);
-            case ALG_TYPE_EC_F2M_PUBLIC:
-            case ALG_TYPE_EC_F2M_PARAMETERS:
-                return new ECPublicKeyImpl(TYPE_EC_F2M_PUBLIC, domain.getSize(), keyMemoryType, domain);
-            default:
-                break;
-        }
-        CryptoException.throwIt(CryptoException.NO_SUCH_ALGORITHM);
-        return null;
+        return domain.buildKey(algorithmicKeyType, keyMemoryType);
     }
 
     public static byte getMemoryType(Key key) {
         if (key instanceof KeyWithParameters ours) {
             return ours.getMemoryType();
+        }
+        if (key instanceof ECDomain parameters) {
+            return parameters.getMemoryType();
         }
         // spec gives no error code for non-KeyWithParameters keys; ILLEGAL_VALUE is the closest fit
         CryptoException.throwIt(CryptoException.ILLEGAL_VALUE);

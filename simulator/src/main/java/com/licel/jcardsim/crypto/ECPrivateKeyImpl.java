@@ -17,7 +17,7 @@ public final class ECPrivateKeyImpl extends ECKeyImpl implements ECPrivateKey {
         s = new ByteContainer(memoryType, ECDomain.orderBytes(keySize), true);
     }
 
-    public ECPrivateKeyImpl(byte keyType, short keySize, byte memoryType, ECKeyImpl shared) {
+    ECPrivateKeyImpl(byte keyType, short keySize, byte memoryType, ECDomain shared) {
         super(keyType, keySize, memoryType, shared);
         // stored as-is, no padding; capacity equals the curve order in bytes
         s = new ByteContainer(memoryType, ECDomain.orderBytes(keySize), true);

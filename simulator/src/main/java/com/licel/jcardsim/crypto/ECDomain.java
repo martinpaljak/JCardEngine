@@ -4,6 +4,8 @@
 package com.licel.jcardsim.crypto;
 
 import javacard.security.CryptoException;
+import javacard.security.ECKey;
+import javacard.security.Key;
 import javacard.security.KeyBuilder;
 import org.bouncycastle.asn1.sec.SECNamedCurves;
 import org.bouncycastle.crypto.params.ECDomainParameters;
@@ -12,15 +14,21 @@ import org.bouncycastle.math.ec.ECCurve;
 import java.math.BigInteger;
 import java.util.Set;
 
-// EC domain parameters shared by reference between an own key and its siblings built with
-// buildKeyWithSharedDomain. Reads rebuild the BouncyCastle parameters every call, so a change
-// to one holder is seen by every key pointing at it.
-final class ECDomain {
+// EC domain parameters, held by one key or shared by reference between the keys built with
+// buildKeyWithSharedDomain. On its own it is the parameters object of KeyBuilder.ALG_TYPE_EC_*_PARAMETERS:
+// an ECKey and Key without a key value. Reads rebuild the BouncyCastle parameters every call, so a change
+// through one holder is seen by every key pointing at it.
+public final class ECDomain implements ECKey, Key {
+    // XXX: KeyBuilder.TYPE_EC_FP_PARAMETERS and TYPE_EC_F2M_PARAMETERS of Java Card 3.1; 3.0.5 defines no type for a parameters object
+    public static final byte TYPE_EC_FP_PARAMETERS = 0x29;
+    public static final byte TYPE_EC_F2M_PARAMETERS = 0x28;
 
     private static final Set<Integer> F2M_SIZES = Set.of(113, 131, 163, 193, 233, 283, 409, 571);
     private static final Set<Integer> FP_SIZES = Set.of(112, 128, 160, 192, 224, 256, 384, 521);
 
     private final short size;
+    private final boolean prime;
+    private final byte memoryType;
     private final ByteContainer a;
     private final ByteContainer b;
     private final ByteContainer g;
@@ -32,8 +40,14 @@ final class ECDomain {
     private short e3;
     private boolean isKInitialized;
 
-    ECDomain(byte keyType, short keySize, byte memoryType) {
+    // keyType is a public or private key type of the field kind
+    public ECDomain(byte keyType, short keySize, byte memoryType) {
+        if (keySize <= 0) {
+            CryptoException.throwIt(CryptoException.NO_SUCH_ALGORITHM);
+        }
         this.size = keySize;
+        this.prime = keyType == KeyBuilder.TYPE_EC_FP_PUBLIC || keyType == KeyBuilder.TYPE_EC_FP_PRIVATE;
+        this.memoryType = memoryType;
 
         // field elements occupy the field byte length; a curve's order is at most one byte wider
         // than the field, so r is sized to that bound and holds the order at whatever width is set.
@@ -56,7 +70,39 @@ final class ECDomain {
         return (short) ((keySize + 7) / 8 + 1);
     }
 
-    void clear() {
+    @Override
+    public short getSize() {
+        return size;
+    }
+
+    @Override
+    public byte getType() {
+        return prime ? TYPE_EC_FP_PARAMETERS : TYPE_EC_F2M_PARAMETERS;
+    }
+
+    public byte getMemoryType() {
+        return memoryType;
+    }
+
+    // KeyBuilder.buildKeyWithSharedDomain: a key of this field kind that shares this object
+    public Key buildKey(byte algorithmicKeyType, byte keyMemoryType) {
+        if (prime != (algorithmicKeyType == KeyBuilder.ALG_TYPE_EC_FP_PRIVATE || algorithmicKeyType == KeyBuilder.ALG_TYPE_EC_FP_PUBLIC)) {
+            CryptoException.throwIt(CryptoException.NO_SUCH_ALGORITHM);
+        }
+        switch (algorithmicKeyType) {
+            case KeyBuilder.ALG_TYPE_EC_FP_PRIVATE, KeyBuilder.ALG_TYPE_EC_F2M_PRIVATE:
+                return new ECPrivateKeyImpl(prime ? KeyBuilder.TYPE_EC_FP_PRIVATE : KeyBuilder.TYPE_EC_F2M_PRIVATE, size, keyMemoryType, this);
+            case KeyBuilder.ALG_TYPE_EC_FP_PUBLIC, KeyBuilder.ALG_TYPE_EC_F2M_PUBLIC:
+                return new ECPublicKeyImpl(prime ? KeyBuilder.TYPE_EC_FP_PUBLIC : KeyBuilder.TYPE_EC_F2M_PUBLIC, size, keyMemoryType, this);
+            default:
+                break;
+        }
+        CryptoException.throwIt(CryptoException.NO_SUCH_ALGORITHM);
+        return null;
+    }
+
+    @Override
+    public void clearKey() {
         a.clear();
         b.clear();
         g.clear();
@@ -69,63 +115,83 @@ final class ECDomain {
         isKInitialized = false;
     }
 
-    boolean isInitialized() {
+    @Override
+    public boolean isInitialized() {
+        // the cofactor is not needed: ECKey.setK, "need not be specified for the key to be initialized"
         return a.isInitialized() && b.isInitialized() && g.isInitialized() && r.isInitialized()
-                && isKInitialized && (fp.isInitialized() || k != 0);
+                && (fp.isInitialized() || e1 != 0);
     }
 
-    void setFieldFP(byte[] buffer, short offset, short length) throws CryptoException {
+    @Override
+    public void setFieldFP(byte[] buffer, short offset, short length) throws CryptoException {
         fp.setBytes(buffer, offset, length);
     }
 
-    void setFieldF2M(short e1, short e2, short e3) throws CryptoException {
+    @Override
+    public void setFieldF2M(short e) throws CryptoException {
+        setFieldF2M(e, (short) 0, (short) 0);
+    }
+
+    @Override
+    public void setFieldF2M(short e1, short e2, short e3) throws CryptoException {
         this.e1 = e1;
         this.e2 = e2;
         this.e3 = e3;
     }
 
-    void setA(byte[] buffer, short offset, short length) throws CryptoException {
+    @Override
+    public void setA(byte[] buffer, short offset, short length) throws CryptoException {
         a.setBytes(buffer, offset, length);
     }
 
-    void setB(byte[] buffer, short offset, short length) throws CryptoException {
+    @Override
+    public void setB(byte[] buffer, short offset, short length) throws CryptoException {
         b.setBytes(buffer, offset, length);
     }
 
-    void setG(byte[] buffer, short offset, short length) throws CryptoException {
+    @Override
+    public void setG(byte[] buffer, short offset, short length) throws CryptoException {
         g.setExact(buffer, offset, length);
     }
 
-    void setR(byte[] buffer, short offset, short length) throws CryptoException {
+    @Override
+    public void setR(byte[] buffer, short offset, short length) throws CryptoException {
         r.setBytes(buffer, offset, length);
     }
 
-    void setK(short k) {
+    @Override
+    public void setK(short k) {
         this.k = k;
         isKInitialized = true;
     }
 
-    short getField(byte[] buffer, short offset) throws CryptoException {
+    @Override
+    public short getField(byte[] buffer, short offset) throws CryptoException {
         return fp.getBytes(buffer, offset);
     }
 
-    short getA(byte[] buffer, short offset) throws CryptoException {
+    @Override
+    public short getA(byte[] buffer, short offset) throws CryptoException {
         return a.getBytes(buffer, offset);
     }
 
-    short getB(byte[] buffer, short offset) throws CryptoException {
+    @Override
+    public short getB(byte[] buffer, short offset) throws CryptoException {
         return b.getBytes(buffer, offset);
     }
 
-    short getG(byte[] buffer, short offset) throws CryptoException {
+    @Override
+    public short getG(byte[] buffer, short offset) throws CryptoException {
         return g.getBytes(buffer, offset);
     }
 
-    short getR(byte[] buffer, short offset) throws CryptoException {
+    @Override
+    public short getR(byte[] buffer, short offset) throws CryptoException {
         return r.getBytes(buffer, offset);
     }
 
-    short getK() throws CryptoException {
+    @Override
+    public short getK() throws CryptoException {
         if (!isKInitialized) {
             CryptoException.throwIt(CryptoException.UNINITIALIZED_KEY);
         }
@@ -136,16 +202,18 @@ final class ECDomain {
         if (!isInitialized()) {
             CryptoException.throwIt(CryptoException.UNINITIALIZED_KEY);
         }
+        // a cofactor that was never set counts as 1
+        var h = BigInteger.valueOf(isKInitialized ? k : 1);
         ECCurve curve;
         if (fp.isInitialized()) {
-            curve = new ECCurve.Fp(fp.getBigInteger(), a.getBigInteger(), b.getBigInteger(), r.getBigInteger(), BigInteger.valueOf(k));
+            curve = new ECCurve.Fp(fp.getBigInteger(), a.getBigInteger(), b.getBigInteger(), r.getBigInteger(), h);
         } else {
-            curve = new ECCurve.F2m(size, e1, e2, e3, a.getBigInteger(), b.getBigInteger(), r.getBigInteger(), BigInteger.valueOf(k));
+            curve = new ECCurve.F2m(size, e1, e2, e3, a.getBigInteger(), b.getBigInteger(), r.getBigInteger(), h);
         }
-        return new ECDomainParameters(curve, curve.decodePoint(g.getBytes()), r.getBigInteger(), BigInteger.valueOf(k));
+        return new ECDomainParameters(curve, curve.decodePoint(g.getBytes()), r.getBigInteger(), h);
     }
 
-    void setDomainParameters(ECDomainParameters parameters) {
+    private void setDomainParameters(ECDomainParameters parameters) {
         a.setBigInteger(parameters.getCurve().getA().toBigInteger());
         b.setBigInteger(parameters.getCurve().getB().toBigInteger());
         // generator: 04 || X || Y, coordinates already padded to the field length by BouncyCastle
@@ -162,7 +230,17 @@ final class ECDomain {
         }
     }
 
-    void copyFrom(ECDomain src) {
+    @Override
+    public void copyDomainParametersFrom(ECKey key) throws CryptoException {
+        // ECKey has no getter for the F2M field, so the source must be one of ours
+        ECDomain src = key instanceof ECDomain domain ? domain : key instanceof ECKeyImpl impl ? impl.domain : null;
+        if (src == null) {
+            CryptoException.throwIt(CryptoException.ILLEGAL_VALUE);
+            return;
+        }
+        if (!src.isInitialized()) {
+            CryptoException.throwIt(CryptoException.UNINITIALIZED_KEY);
+        }
         if (src.fp.isInitialized()) {
             fp.setBytes(src.fp.getBytes());
         } else {
@@ -172,7 +250,9 @@ final class ECDomain {
         b.setBytes(src.b.getBytes());
         g.setBytes(src.g.getBytes());
         r.setBytes(src.r.getBytes());
-        setK(src.k);
+        if (src.isKInitialized) {
+            setK(src.k);
+        }
     }
 
     static ECDomainParameters getDefaultsDomainParameters(byte keyType, short keySize) {

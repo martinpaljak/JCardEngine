@@ -88,6 +88,17 @@ public class KeyAgreementImplTest extends SimulatorCoreTest {
     }
 
     // A shared-domain key's clearKey() clears only its own secret; clearing the shared domain object instead cascades to every sibling key.
+    // ECKey.setK: ALG_EC_SVDP_DHC requires the cofactor. 512 bits has no default curve, so none is set here
+    @Test
+    public void testDHCRequiresCofactor() {
+        KeyPair kp = new KeyPair(KeyPair.ALG_EC_FP, (short) 512);
+        AsymmetricSignatureImplTest.initBrainpoolParams(kp.getPublic(), "brainpoolP512r1");
+        AsymmetricSignatureImplTest.initBrainpoolParams(kp.getPrivate(), "brainpoolP512r1");
+        kp.genKeyPair();
+        KeyAgreement ka = KeyAgreement.getInstance(KeyAgreement.ALG_EC_SVDP_DHC, false);
+        assertEquals(expectThrows(CryptoException.class, () -> ka.init(kp.getPrivate())).getReason(), CryptoException.UNINITIALIZED_KEY);
+    }
+
     @Test
     public void testSharedDomainECDH() {
         // P-256 domain shared across both key pairs
@@ -113,6 +124,14 @@ public class KeyAgreementImplTest extends SimulatorCoreTest {
         // clearing the shared domain object itself cascades: every sibling key loses its parameters
         sharedDomain.clearKey();
         assertFalse(privA.isInitialized());
+
+        // only a parameters object shares its domain, and only with keys of its own field kind
+        for (Key notParameters : new Key[]{pubA, null}) {
+            CryptoException e = expectThrows(CryptoException.class, () -> KeyBuilder.buildKeyWithSharedDomain(KeyBuilder.ALG_TYPE_EC_FP_PUBLIC, mem, notParameters, false));
+            assertEquals(e.getReason(), CryptoException.NO_SUCH_ALGORITHM);
+        }
+        CryptoException e = expectThrows(CryptoException.class, () -> KeyBuilder.buildKeyWithSharedDomain(KeyBuilder.ALG_TYPE_EC_F2M_PUBLIC, mem, sharedDomain, false));
+        assertEquals(e.getReason(), CryptoException.NO_SUCH_ALGORITHM);
     }
 
     private static byte[] ecdh(ECPrivateKey priv, ECPublicKey pub) {
