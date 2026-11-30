@@ -13,7 +13,7 @@ public class TestDependencyAnalyzer {
 
     @Test
     public void testDeps() throws Exception {
-        var r = DependencyAnalyzer.getAllPackages(GlobalPlatformTestApplet.class);
-        assertEquals(r, Set.of("javacard.framework", "org.globalplatform", "pro.javacard.engine.testapplets.testlib", "java.lang"));
+        var r = DependencyAnalyzer.getCardPackages(GlobalPlatformTestApplet.class);
+        assertEquals(r, Set.of("pro.javacard.engine.testapplets", "pro.javacard.engine.testapplets.testlib"));
     }
 }

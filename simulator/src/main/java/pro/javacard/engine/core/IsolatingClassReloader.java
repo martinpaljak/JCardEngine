@@ -24,9 +24,8 @@ public final class IsolatingClassReloader extends SecureClassLoader {
     private final Set<String> isolated = new HashSet<>();
     final EnumSet<Feature> features;
 
-    // Isolates the packages of the applet, its own and the ones DependencyAnalyzer finds, and loads its copy
+    // Isolates the packages of the applet and loads its copy
     public Class<?> reloadAndIsolate(Class<?> clazz) throws ClassNotFoundException {
-        isolated.add(clazz.getPackageName());
         isolated.addAll(DependencyAnalyzer.getCardPackages(clazz));
         return loadClass(clazz.getName(), false);
     }

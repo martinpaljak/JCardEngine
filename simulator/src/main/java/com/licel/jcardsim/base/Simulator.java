@@ -17,7 +17,6 @@ import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.JavaCardEngineException;
 import pro.javacard.engine.core.CallLog;
 import pro.javacard.engine.core.ContextStackProxy;
-import pro.javacard.engine.core.DependencyAnalyzer;
 import pro.javacard.engine.core.Faulty;
 import pro.javacard.engine.core.Feature;
 import pro.javacard.engine.core.IsolatingClassReloader;
@@ -994,10 +993,6 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
 
         log.info("Installing applet class {}, loaded by {}", appletClass.getName(),
                 appletClass.getClassLoader().getName());
-
-        if (log.isDebugEnabled()) {
-            log.debug("Dependencies for {}: {}", appletClass.getSimpleName(), DependencyAnalyzer.getAllPackages(appletClass));
-        }
 
         if (exposed) {
             klass = appletClass;
