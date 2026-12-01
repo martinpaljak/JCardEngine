@@ -17,7 +17,6 @@ import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.JavaCardEngineException;
 import pro.javacard.engine.core.CallLog;
 import pro.javacard.engine.core.ContextStackProxy;
-import pro.javacard.engine.core.Faulty;
 import pro.javacard.engine.core.Feature;
 import pro.javacard.engine.core.IsolatingClassReloader;
 import pro.javacard.engine.faulty.FaultyConfig;
@@ -313,60 +312,40 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
     }
 
     @SuppressWarnings("unused") // used from intercept
-    public static byte[] __allocate_bytes(int size) {
+    public static byte[] __allocate_bytes(int size, Class<?> klass, int line) {
         Simulator current = (Simulator) current();
         byte[] v = current.getTransientMemory().makeByteArray(size, JCSystem.MEMORY_TYPE_PERSISTENT, null);
-        current.registerAllocation(v);
+        current.registerAllocation(v, klass, line);
         return v;
     }
 
     @SuppressWarnings("unused") // used from intercept
-    public static short[] __allocate_shorts(int size) {
+    public static short[] __allocate_shorts(int size, Class<?> klass, int line) {
         log.debug("Allocating short array");
         Simulator current = (Simulator) current();
         var v = current.getTransientMemory().makeShortArray((short) size, JCSystem.MEMORY_TYPE_PERSISTENT, null);
-        current.registerAllocation(v);
+        current.registerAllocation(v, klass, line);
         return v;
     }
 
     @SuppressWarnings("unused") // used from intercept
-    public static boolean[] __allocate_booleans(int size) {
+    public static boolean[] __allocate_booleans(int size, Class<?> klass, int line) {
         log.debug("Allocating boolean array");
         Simulator current = (Simulator) current();
         var v = current.getTransientMemory().makeBooleanArray((short) size, JCSystem.MEMORY_TYPE_PERSISTENT, null);
-        current.registerAllocation(v);
+        current.registerAllocation(v, klass, line);
         return v;
     }
 
-    private void registerAllocation(Object array) {
-        if (array == null) {
-            return;
-        }
-        // Locate the caller
-        StackWalker walker = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
-        Optional<StackWalker.StackFrame> caller = walker.walk(frames -> frames
-                .filter(f -> !f.getClassName().equals(Simulator.class.getName()))
-                .findFirst());
-
-        if (caller.isPresent()) {
-            StackWalker.StackFrame frame = caller.get();
-            String className = frame.getClassName();
-            int line = frame.getLineNumber();
-
-            // Normalize to dots
-            className = className.replace('/', '.');
-
-            log.trace("Allocation on {}:{} {}", className, line, Faulty.getSourceLine(className, line));
-            // Delegate to TransientMemory
-            transientMemory.registerAllocation(array, className, line);
-        } else {
-            log.warn("Caller not found for allocation");
-        }
+    private void registerAllocation(Object array, Class<?> klass, int line) {
+        log.trace("Allocation on {}:{}", klass.getName(), line);
+        transientMemory.registerAllocation(array, klass, line);
     }
 
     // Queries
-    public Object getBuffer(String className, int line) {
-        return transientMemory.getBuffer(className, line);
+    // The last live array allocated at the line, in this card's copy of the class
+    public Object getBuffer(Class<?> klass, int line) {
+        return transientMemory.getBuffer(cardClass(klass.getName()), line);
     }
 
     /**
@@ -1132,12 +1111,7 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
         switch (type) {
             case "exception", "skip", "mutate" -> {
                 flips.computeIfAbsent(cardClass(className), k -> new HashSet<>()).add(line);
-                var sourceLine = Faulty.getSourceLine(className, line);
-                if (sourceLine != null) {
-                    log.info("Applying {} fault at {}:{} -> {}", type, className, line, sourceLine);
-                } else {
-                    log.info("Applying {} fault at {}:{}", type, className, line);
-                }
+                log.info("Applying {} fault at {}:{}", type, className, line);
             }
             default -> log.warn("Unknown fault type: {}", type);
         }

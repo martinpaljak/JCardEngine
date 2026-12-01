@@ -35,17 +35,17 @@ public final class TransientMemory {
     private int sumSensitive;
 
     // Registry of all allocated arrays (persistent and transient)
-    // Key: Class Name -> Line Number -> List of arrays created/assigned there
-    private final HashMap<String, HashMap<Integer, CopyOnWriteArrayList<WeakReference<Object>>>> allocations = new HashMap<>();
+    // Key: the card's class -> Line Number -> List of arrays created/assigned there
+    private final HashMap<Class<?>, HashMap<Integer, CopyOnWriteArrayList<WeakReference<Object>>>> allocations = new HashMap<>();
 
-    public void registerAllocation(Object array, String className, int line) {
-        allocations.computeIfAbsent(className, k -> new HashMap<>())
+    public void registerAllocation(Object array, Class<?> klass, int line) {
+        allocations.computeIfAbsent(klass, k -> new HashMap<>())
                 .computeIfAbsent(line, k -> new CopyOnWriteArrayList<>())
                 .add(new WeakReference<>(array));
     }
 
-    public Object getBuffer(String className, int line) {
-        var classMap = allocations.get(className);
+    public Object getBuffer(Class<?> klass, int line) {
+        var classMap = allocations.get(klass);
         if (classMap == null) {
             return null;
         }

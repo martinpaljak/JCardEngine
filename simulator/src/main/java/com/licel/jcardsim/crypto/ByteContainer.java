@@ -43,8 +43,9 @@ final class ByteContainer {
                 this.len = JCSystem.makeTransientShortArray((short) 1, JCSystem.CLEAR_ON_RESET);
             }
             default -> {
-                this.data = Simulator.__allocate_bytes(fixedSize);
-                this.len = Simulator.__allocate_shorts(1);
+                var memory = Simulator.current().getTransientMemory();
+                this.data = memory.makeByteArray(fixedSize, JCSystem.MEMORY_TYPE_PERSISTENT, null);
+                this.len = memory.makeShortArray(1, JCSystem.MEMORY_TYPE_PERSISTENT, null);
             }
         }
     }
