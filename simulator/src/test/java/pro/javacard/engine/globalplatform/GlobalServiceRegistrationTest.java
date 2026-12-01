@@ -6,15 +6,20 @@ import apdu4j.core.BIBO;
 import apdu4j.core.CommandAPDU;
 import com.licel.jcardsim.utils.AIDUtil;
 import javacard.framework.AID;
+import javacard.framework.Applet;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.testapplets.GlobalPlatformTestApplet;
+import pro.javacard.engine.testapplets.Libraries;
 import pro.javacard.engine.testapplets.GlobalServiceTestApplet;
+import pro.javacard.engine.testapplets.other.OtherGlobalServiceTestApplet;
 import pro.javacard.gp.GPRegistryEntry.Privilege;
 import pro.javacard.gp.GPSession;
 import pro.javacard.tlv.TLV;
 
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import static org.testng.Assert.*;
 import static pro.javacard.engine.globalplatform.GPTestUtils.gpAID;
@@ -148,13 +153,12 @@ public class GlobalServiceRegistrationTest {
     @Test
     public void accessGlobalService() throws Exception {
         var sim = new JavaCardEngine.Builder().build();
-        sim.loadApplet(PKG, A, GlobalServiceTestApplet.class);
-        sim.loadApplet(PKG, C, GlobalServiceTestApplet.class);
-        // B loads from its own package: applets of one package share a context (JCRE 3.2 6.1.2), and a
-        // call between them would switch nothing.
-        sim.loadApplet(PKG_B, B, GlobalServiceTestApplet.class);
+        Libraries.load(sim);
         // D is privileged but answers the SIO fetch with an applet that is no Global Services Application.
-        sim.loadApplet(PKG, D, GlobalPlatformTestApplet.class);
+        GPTestUtils.load(sim, PKG, Map.of(A, GlobalServiceTestApplet.class, C, GlobalServiceTestApplet.class, D, GlobalPlatformTestApplet.class));
+        // B is in another package, so another CAP file: applets of one CAP file share a context (JCRE 3.2
+        // 6.1.2), and a call between them would switch nothing.
+        sim.loadApplet(PKG_B, B, OtherGlobalServiceTestApplet.class);
         try (var bibo = sim.connect()) {
             var gp = openIsd(bibo);
             install(gp, PKG, A, SVC_8801);
@@ -201,9 +205,11 @@ public class GlobalServiceRegistrationTest {
 
     private static JavaCardEngine engine(AID... aids) {
         var sim = new JavaCardEngine.Builder().build();
+        var modules = new LinkedHashMap<AID, Class<? extends Applet>>();
         for (var aid : aids) {
-            sim.loadApplet(PKG, aid, GlobalServiceTestApplet.class);
+            modules.put(aid, GlobalServiceTestApplet.class);
         }
+        GPTestUtils.load(sim, PKG, modules);
         return sim;
     }
 

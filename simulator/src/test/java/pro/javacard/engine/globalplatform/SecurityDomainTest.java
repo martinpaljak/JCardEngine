@@ -9,6 +9,7 @@ import org.bouncycastle.util.encoders.Hex;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.testapplets.GlobalPlatformTestApplet;
+import pro.javacard.engine.testapplets.Libraries;
 import pro.javacard.gp.GPException;
 import pro.javacard.gp.GPRegistry;
 import pro.javacard.gp.GPRegistryEntry;
@@ -45,6 +46,7 @@ public class SecurityDomainTest {
     @Test
     public void ssdLifecycleAndKeyResolution() throws Exception {
         var sim = new JavaCardEngine.Builder().build();
+        Libraries.load(sim);
 
         // 1. Install SSD via ISD; reopen the ISD and inspect the registry. The SSD must show
         // up under allDomains() with Kind.SSD, parented at the ISD AID, in SELECTABLE (0x07)
@@ -182,6 +184,7 @@ public class SecurityDomainTest {
     @Test
     public void unknownTargetAndUnknownSdRejected() throws Exception {
         var sim = new JavaCardEngine.Builder().build();
+        Libraries.load(sim);
         sim.loadApplet(PKG, APP, GlobalPlatformTestApplet.class);
         try (var bibo = sim.connect()) {
             var gp = openIsd(bibo);
@@ -201,6 +204,7 @@ public class SecurityDomainTest {
     public void extraditionRequiresAuthorizedManagement() throws Exception {
         // Scenario A: SSD without AM.
         var simA = new JavaCardEngine.Builder().build();
+        Libraries.load(simA);
         simA.loadApplet(PKG, APP, GlobalPlatformTestApplet.class);
         try (var bibo = simA.connect()) {
             var gp = openIsd(bibo);
@@ -216,6 +220,7 @@ public class SecurityDomainTest {
 
         // Scenario B: SSD WITH AM privilege - extradition must succeed and the registry flips.
         var simB = new JavaCardEngine.Builder().build();
+        Libraries.load(simB);
         simB.loadApplet(PKG, APP, GlobalPlatformTestApplet.class);
         try (var bibo = simB.connect()) {
             var gp = openIsd(bibo);

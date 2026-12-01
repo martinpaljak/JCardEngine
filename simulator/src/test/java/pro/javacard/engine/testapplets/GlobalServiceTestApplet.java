@@ -27,7 +27,7 @@ import org.globalplatform.broker.CDCVMBrokerCallbackRequest;
 //   P1=0x03 getService         CDATA = service name, optionally followed by the provider AID;
 //                              response = 2 bytes: service found, service interface is a broker SIO
 //   P1=0x04 observed caller    response = the AID seen as previous context in the last requestCallback
-public final class GlobalServiceTestApplet extends Applet implements GlobalService, CDCVMBrokerCallbackRequest {
+public class GlobalServiceTestApplet extends Applet implements GlobalService, CDCVMBrokerCallbackRequest {
 
     private static final byte INS = (byte) 0xEE;
     private static final byte P1_REGISTER = (byte) 0x01;

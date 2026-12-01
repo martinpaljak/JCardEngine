@@ -63,34 +63,23 @@ public final class GlobalPlatformEngine {
         isd.setContext(lookup(SecurityDomainApplet.SSD_PACKAGE_AID).getContext());
     }
 
-    // Virtual load: collapses INSTALL [for load] + LOAD blocks into one call; null parent = ISD.
-    public void loadClass(AID packageAid, AID appletAid, Class<? extends Applet> appletClass, EngineRegistryEntry parent) {
-        var pkg = lookup(packageAid);
-        if (pkg == null) {
-            pkg = EngineRegistryEntry.forPackage(packageAid, appletClass.getPackageName(), parent != null ? parent : isd);
-            registry.put(packageAid, pkg);
-        } else if (pkg.getKind() != Kind.PKG) {
-            throw new JavaCardEngineException("AID already in use by a non-PKG entry: " + packageAid);
+    // Virtual LOAD of one CAP file: collapses INSTALL [for load] and the LOAD blocks into one GP
+    // Executable Load File entry, with its own context (JCRE 3.2: one group context per CAP file).
+    // The module classes are the card's own copies. Null parent = ISD.
+    public EngineRegistryEntry load(AID cap, List<Package> packages, Map<AID, Class<? extends Applet>> modules, EngineRegistryEntry parent) {
+        if (lookup(cap) != null) {
+            throw new JavaCardEngineException("AID already in use: " + cap);
         }
-
-        if (pkg.getModules().containsKey(appletAid)) {
-            log.error("Applet already present");
-            throw new JavaCardEngineException("Applet already loaded");
-        }
-
-        pkg.addModule(appletAid, appletClass);
-        log.info("Loaded applet {}", appletClass.getCanonicalName());
+        var pkg = EngineRegistryEntry.forPackage(cap, packages, parent != null ? parent : isd);
+        modules.forEach(pkg::addModule);
+        registry.put(cap, pkg);
+        log.info("Loaded {} with packages {} and modules {}", cap, packages, modules.keySet());
+        return pkg;
     }
 
-    // Host install has no prior LOAD: creates the PKG entry and module mapping for the
-    // synthesized load file if absent; safe to call again after delete or for same-package siblings.
-    public EngineRegistryEntry ensurePackage(AID packageAid, AID appletAid, Class<? extends Applet> appletClass) {
-        var pkg = lookup(packageAid);
-        if (pkg == null || !pkg.getModules().containsKey(appletAid)) {
-            loadClass(packageAid, appletAid, appletClass, null);
-            pkg = lookup(packageAid);
-        }
-        return pkg;
+    // The load file that holds the package of the class, or null
+    public EngineRegistryEntry holder(Class<?> klass) {
+        return getPackages().stream().filter(e -> e.getJavaPackages().contains(klass.getPackage())).findFirst().orElse(null);
     }
 
     // Register a built-in load file at boot (e.g. SD code) targetable via INSTALL [for install].
@@ -98,14 +87,14 @@ public final class GlobalPlatformEngine {
         if (registry.get(packageAid) != null) {
             throw new IllegalStateException("Builtin package already registered: " + packageAid);
         }
-        var pkg = EngineRegistryEntry.forPackage(packageAid, null, isd);
+        var pkg = EngineRegistryEntry.forPackage(packageAid, List.of(), isd);
         pkg.addModule(moduleAid, moduleClass);
         registry.put(packageAid, pkg);
     }
 
     // Register the default CRS applet. Deferred out of the constructor because install() runs applet
     // code that uses JCSystem and so needs the Simulator to be current; build() calls this inside
-    // asCurrent(). Installed exposed: it is an engine class, not applet code to isolate.
+    // asCurrent(). Installed as built-in: it is an engine class, not applet code to isolate.
     public void bootstrap() {
         addBuiltinPackage(EngineCRSApplet.CRS_PACKAGE_AID, EngineCRSApplet.CRS_AID, EngineCRSApplet.class);
         var privileges = BitField.encode(EnumSet.of(Privilege.ContactlessActivation, Privilege.GlobalRegistry), 3);
@@ -136,9 +125,9 @@ public final class GlobalPlatformEngine {
     // Create the entry install() will run for. GPC v2.3.1 9.3.6: the applet inherits its load file's parent
     // SD and firewall context (JCRE 6.1.2). It stays out of the registry until publish, so nothing can
     // look it up and it leaves no trace if install() throws.
-    public EngineRegistryEntry newApplet(AID aid, boolean exposed, byte[] privileges, EngineRegistryEntry pkg) {
+    public EngineRegistryEntry newApplet(AID aid, boolean builtin, byte[] privileges, EngineRegistryEntry pkg) {
         Objects.requireNonNull(pkg, "an applet requires a package");
-        var entry = EngineRegistryEntry.forApplet(aid, exposed, privileges, pkg.getAID(), pkg.getParentSD());
+        var entry = EngineRegistryEntry.forApplet(aid, builtin, privileges, pkg.getAID(), pkg.getParentSD());
         entry.setContext(pkg.getContext());
         return entry;
     }
@@ -197,7 +186,7 @@ public final class GlobalPlatformEngine {
         if (entry != null && entry.getKind() == Kind.PKG) {
             var c = entry.getModules().get(appletAid);
             if (c != null) {
-                log.debug("Found applet {} in pkg {}", appletAid, entry.getJavaPackageName());
+                log.debug("Found applet {} in pkg {}", appletAid, entry.getJavaPackages());
                 return c;
             }
         }

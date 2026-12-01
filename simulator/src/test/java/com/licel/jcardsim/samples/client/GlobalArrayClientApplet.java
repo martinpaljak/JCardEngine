@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2022 Licel Corporation.
 // SPDX-License-Identifier: Apache-2.0
-package com.licel.jcardsim.samples;
+package com.licel.jcardsim.samples.client;
 
+import com.licel.jcardsim.samples.GlobalArrayAccess;
 import javacard.framework.*;
 import org.globalplatform.GPSystem;
 

@@ -11,6 +11,7 @@ import org.testng.annotations.DataProvider;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.testapplets.GlobalPlatformTestApplet;
+import pro.javacard.engine.testapplets.Libraries;
 import pro.javacard.gp.GPCrypto;
 import pro.javacard.gp.GPData;
 import pro.javacard.gp.GPException;
@@ -56,6 +57,7 @@ public class InstallExecuteAndObserveTest {
     public void installExecuteObserve(String name, SCPConfig config, byte[] masterKey,
                                       EnumSet<GPSession.APDUMode> mode) throws Exception {
         var sim = new JavaCardEngine.Builder().withSCP(config).build();
+        Libraries.load(sim);
         // ELF and instance AIDs must differ (GPC v2.3.1 6.5.1.1); instance = ELF + instance byte.
         var pkgAID = AIDUtil.create("010203040506070809");
         var appletAID = AIDUtil.create("01020304050607080901");
@@ -278,6 +280,7 @@ public class InstallExecuteAndObserveTest {
     @Test
     public void ssdPackageNotMergedByLoadClass() throws Exception {
         var sim = new JavaCardEngine.Builder().build();
+        Libraries.load(sim);
         var userPkgAid = AIDUtil.create("01020304050607080F");
         var userAppAid = AIDUtil.create("0102030405060708A1");
         sim.loadApplet(userPkgAid, userAppAid, GlobalPlatformTestApplet.class);
@@ -406,6 +409,7 @@ public class InstallExecuteAndObserveTest {
 
     private static JavaCardEngine freshEngine() {
         var sim = new JavaCardEngine.Builder().build();
+        Libraries.load(sim);
         sim.loadApplet(PKG, PKG, GlobalPlatformTestApplet.class);
         return sim;
     }

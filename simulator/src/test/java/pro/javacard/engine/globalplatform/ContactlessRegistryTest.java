@@ -6,12 +6,14 @@ import apdu4j.core.BIBO;
 import apdu4j.core.CommandAPDU;
 import com.licel.jcardsim.utils.AIDUtil;
 import javacard.framework.AID;
+import javacard.framework.Applet;
 import org.bouncycastle.util.encoders.Hex;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.testapplets.CRELTestApplet;
 import pro.javacard.engine.testapplets.CRSTestApplet;
 import pro.javacard.engine.testapplets.GlobalPlatformTestApplet;
+import pro.javacard.engine.testapplets.Libraries;
 import pro.javacard.gp.GPException;
 import pro.javacard.gp.GPRegistryEntry.Privilege;
 import pro.javacard.gp.GPSession;
@@ -25,6 +27,8 @@ import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import static org.testng.Assert.*;
 import static pro.javacard.engine.globalplatform.GPTestUtils.gpAID;
@@ -216,14 +220,17 @@ public class ContactlessRegistryTest {
         // 1. Paging: 20 CL applets push GET STATUS past 256 bytes. First chunk 6310, P2 bit 0=1
         // continuations, 9000 terminates; stale continuation after 9000 -> 6985 (Table 3-16).
         var sim = new JavaCardEngine.Builder().build();
+        Libraries.load(sim);
         int n = 20;
         var aids = new ArrayList<AID>();
+        var modules = new LinkedHashMap<AID, Class<? extends Applet>>();
         for (int i = 0; i < n; i++) {
             byte[] raw = new byte[]{(byte) 0xD2, 0x45, 0x00, 0x00, 0x00, 0x77, 0x10, 0x00, (byte) i};
             var aid = AIDUtil.create(raw);
             aids.add(aid);
-            sim.loadApplet(PKG, aid, GlobalPlatformTestApplet.class);
+            modules.put(aid, GlobalPlatformTestApplet.class);
         }
+        GPTestUtils.load(sim, PKG, modules);
         try (var bibo = sim.connect()) {
             var gp = openIsd(bibo);
             for (var aid : aids) {
@@ -274,8 +281,9 @@ public class ContactlessRegistryTest {
 
         // 2. Multi-AID SET STATUS processes each 4F in command order (GPC v2.3.1 Amd C Table 3-23).
         // X and X2 (sharing CREL T) flipped ACTIVATED in one shot; both EVENT_ACTIVATED in order.
-        var simMulti = freshEngine();
-        simMulti.loadApplet(PKG, X2, GlobalPlatformTestApplet.class);
+        var simMulti = new JavaCardEngine.Builder().build();
+        Libraries.load(simMulti);
+        GPTestUtils.load(simMulti, PKG, Map.of(T, CRELTestApplet.class, X, CRELTestApplet.class, X2, GlobalPlatformTestApplet.class));
         try (var bibo = simMulti.connect()) {
             var gp = openIsd(bibo);
             installCRELTestApplet(gp);
@@ -515,11 +523,9 @@ public class ContactlessRegistryTest {
         // 2. Self-ACTIVATE with ContactlessSelfActivation succeeds; EVENT_ACTIVATED fans out to
         // the host's CRELs. Observer t2 listens (originator-aware fan-out skips the host).
         var simSelfOK = new JavaCardEngine.Builder().build();
-        simSelfOK.loadApplet(PKG, T, CRELTestApplet.class);
         var t2 = GPTestUtils.test_aid("020D");
-        simSelfOK.loadApplet(PKG, t2, CRELTestApplet.class);
         var t3 = GPTestUtils.test_aid("020E");
-        simSelfOK.loadApplet(PKG, t3, CRELTestApplet.class);
+        GPTestUtils.load(simSelfOK, PKG, Map.of(T, CRELTestApplet.class, t2, CRELTestApplet.class, t3, CRELTestApplet.class));
         try (var bibo = simSelfOK.connect()) {
             var gp = openIsd(bibo);
             gp.installAndMakeSelectable(gpAID(PKG), gpAID(t2), gpAID(t2), EnumSet.noneOf(Privilege.class), new byte[0]);
@@ -566,8 +572,8 @@ public class ContactlessRegistryTest {
         // 3. Cross-applet ACTIVATE needs ContactlessActivation (GPC v2.3.1 Amd C 7.1). Caller T has
         // GlobalRegistry but not ContactlessActivation -> 6982, X stays DEACTIVATED.
         var simCross = new JavaCardEngine.Builder().build();
-        simCross.loadApplet(PKG, T, CRELTestApplet.class);
-        simCross.loadApplet(PKG, X, GlobalPlatformTestApplet.class);
+        Libraries.load(simCross);
+        GPTestUtils.load(simCross, PKG, Map.of(T, CRELTestApplet.class, X, GlobalPlatformTestApplet.class));
         try (var bibo = simCross.connect()) {
             var gp = openIsd(bibo);
             gp.installAndMakeSelectable(gpAID(PKG), gpAID(T), gpAID(T), EnumSet.of(Privilege.GlobalRegistry), new byte[0]);
@@ -586,10 +592,8 @@ public class ContactlessRegistryTest {
         // (GPC v2.3.1 Amd C 7.1 + 8.2). Caller picks up ContactlessActivation via install-time TRANSFER.
         // X first refuses via its CLAppletActivationPolicy (6985), then consents -> 9000 + EVENT_ACTIVATED.
         var simCrossOK = new JavaCardEngine.Builder().build();
-        simCrossOK.loadApplet(PKG, T, CRELTestApplet.class);
-        simCrossOK.loadApplet(PKG, X, CRELTestApplet.class);
         var caller = GPTestUtils.test_aid("9999");
-        simCrossOK.loadApplet(PKG, caller, CRELTestApplet.class);
+        GPTestUtils.load(simCrossOK, PKG, Map.of(T, CRELTestApplet.class, X, CRELTestApplet.class, caller, CRELTestApplet.class));
         try (var bibo = simCrossOK.connect()) {
             var gp = openIsd(bibo);
             installCRELTestApplet(gp);
@@ -630,8 +634,8 @@ public class ContactlessRegistryTest {
         // has no count limit (7.2). INSTALL with initial-activation 0x01 on an unprivileged applet
         // succeeds: install-time setCLState runs in SD context (8.3), bypassing both gates.
         var simInstall = new JavaCardEngine.Builder().build();
-        simInstall.loadApplet(PKG, X, GlobalPlatformTestApplet.class);
-        simInstall.loadApplet(PKG, X2, GlobalPlatformTestApplet.class);
+        Libraries.load(simInstall);
+        GPTestUtils.load(simInstall, PKG, Map.of(X, GlobalPlatformTestApplet.class, X2, GlobalPlatformTestApplet.class));
         try (var bibo = simInstall.connect()) {
             var gp = openIsd(bibo);
             gp.installAndMakeSelectable(gpAID(PKG), gpAID(X), gpAID(X), EnumSet.of(Privilege.ContactlessActivation), new byte[0]);
@@ -879,6 +883,7 @@ public class ContactlessRegistryTest {
     @Test
     public void finalApplicationLifecycle() throws Exception {
         var sim = new JavaCardEngine.Builder().build();
+        Libraries.load(sim);
         sim.loadApplet(PKG, X, GlobalPlatformTestApplet.class);
 
         // 1. Fresh card: the ISD holds FinalApplication by default (GPC v2.3.1 6.6.2).
@@ -914,8 +919,8 @@ public class ContactlessRegistryTest {
         // implicit-subscription path (3.10.3) is the only channel; exactly one event reaches T.
         // Fresh BIBO per phase: SELECTing T mid-session would break the next install.
         var sim1 = new JavaCardEngine.Builder().build();
-        sim1.loadApplet(PKG, T, CRSTestApplet.class);
-        sim1.loadApplet(PKG, X, GlobalPlatformTestApplet.class);
+        Libraries.load(sim1);
+        GPTestUtils.load(sim1, PKG, Map.of(T, CRSTestApplet.class, X, GlobalPlatformTestApplet.class));
         try (var bibo = sim1.connect()) {
             var gp = openIsd(bibo);
             gp.installAndMakeSelectable(gpAID(PKG), gpAID(T), gpAID(T),
@@ -938,8 +943,8 @@ public class ContactlessRegistryTest {
         // 2. Originator-suppress. CRS cross-activates X; as originator of EVENT_ACTIVATED it
         // receives no notification (GPC v2.3.1 Amd C 3.10.3).
         var sim2 = new JavaCardEngine.Builder().build();
-        sim2.loadApplet(PKG, T, CRSTestApplet.class);
-        sim2.loadApplet(PKG, X, GlobalPlatformTestApplet.class);
+        Libraries.load(sim2);
+        GPTestUtils.load(sim2, PKG, Map.of(T, CRSTestApplet.class, X, GlobalPlatformTestApplet.class));
         try (var bibo = sim2.connect()) {
             var gp = openIsd(bibo);
             gp.installAndMakeSelectable(gpAID(PKG), gpAID(T), gpAID(T),
@@ -963,8 +968,8 @@ public class ContactlessRegistryTest {
         // per-applet fan-out (3.10.2) and implicit subscription (3.10.3); dispatcher collapses to
         // one. EVENT_CREL_ADDED rides notifyCRELListChange, unaffected, shows up once.
         var sim3 = new JavaCardEngine.Builder().build();
-        sim3.loadApplet(PKG, T, CRSTestApplet.class);
-        sim3.loadApplet(PKG, X, GlobalPlatformTestApplet.class);
+        Libraries.load(sim3);
+        GPTestUtils.load(sim3, PKG, Map.of(T, CRSTestApplet.class, X, GlobalPlatformTestApplet.class));
         try (var bibo = sim3.connect()) {
             var gp = openIsd(bibo);
             gp.installAndMakeSelectable(gpAID(PKG), gpAID(T), gpAID(T),
@@ -1069,8 +1074,7 @@ public class ContactlessRegistryTest {
     // Fresh engine pre-loaded with both CRELTestApplet modules under a single PKG load file.
     private static JavaCardEngine freshEngine() {
         var sim = new JavaCardEngine.Builder().build();
-        sim.loadApplet(PKG, T, CRELTestApplet.class);
-        sim.loadApplet(PKG, X, CRELTestApplet.class);
+        GPTestUtils.load(sim, PKG, Map.of(T, CRELTestApplet.class, X, CRELTestApplet.class));
         return sim;
     }
 

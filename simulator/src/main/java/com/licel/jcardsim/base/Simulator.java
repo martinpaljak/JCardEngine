@@ -11,6 +11,7 @@ import com.licel.jcardsim.utils.AIDUtil;
 import javacard.framework.*;
 import javacardx.apdu.ExtendedLength;
 import org.bouncycastle.util.encoders.Hex;
+import org.globalplatform.GPRegistryEntry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pro.javacard.engine.JavaCardEngine;
@@ -199,20 +200,6 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
             throw new IllegalStateException("No current Engine instance");
         }
         return currentInstance;
-    }
-
-    @Override
-    public AID installApplet(AID aid, Class<? extends Applet> appletClass, byte[] parameters) throws SystemException {
-        if (creator != Thread.currentThread()) {
-            log.error("Do not call from a different thread.");
-        }
-        return installApplet(aid, appletClass, parameters, false);
-    }
-
-    // These load the applet without class isolation, so that internals are exposed to caller.
-    @Override
-    public AID installExposedApplet(AID aid, Class<? extends Applet> appletClass, byte[] params) {
-        return installApplet(aid, appletClass, params, true);
     }
 
     // Keeps track of selected applet and triggers deselect/select invocation
@@ -955,31 +942,99 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
         }
     }
 
+    // LOAD of one CAP file (JCRE 3.2): puts its packages on the card, so this card holds its own copy of
+    // their classes, and maps its modules to those copies.
+    @Override
+    public void load(AID cap, Collection<Package> packages, Map<AID, Class<? extends Applet>> modules) {
+        load(cap, packages, modules, globalPlatform.isd());
+    }
+
+    @Override
+    public void load(AID cap, Collection<Package> packages, Map<AID, Class<? extends Applet>> modules, AID sd) {
+        var parent = globalPlatform.lookup(sd);
+        if (parent == null || !parent.isPrivileged(GPRegistryEntry.PRIVILEGE_SECURITY_DOMAIN)) {
+            throw new IllegalArgumentException("Not a security domain: " + sd);
+        }
+        load(cap, packages, modules, parent);
+    }
+
+    private void load(AID cap, Collection<Package> packages, Map<AID, Class<? extends Applet>> modules, EngineRegistryEntry sd) {
+        var list = List.copyOf(packages);
+        if (list.isEmpty()) {
+            throw new IllegalArgumentException("A CAP file has at least one package");
+        }
+        if (new HashSet<>(list).size() != list.size()) {
+            throw new IllegalArgumentException("Duplicate package in " + list);
+        }
+        for (var pkg : list) {
+            if (classLoader.isolated(pkg)) {
+                throw new JavaCardEngineException("Package already on the card: " + pkg.getName());
+            }
+        }
+        for (var klass : modules.values()) {
+            if (!list.contains(klass.getPackage())) {
+                throw new IllegalArgumentException(klass.getName() + " is not in " + list);
+            }
+        }
+        if (globalPlatform.lookup(cap) != null) {
+            throw new JavaCardEngineException("AID already in use: " + cap);
+        }
+        classLoader.isolate(list);
+        var copies = new LinkedHashMap<AID, Class<? extends Applet>>();
+        modules.forEach((module, klass) -> copies.put(module, cardClass(klass)));
+        globalPlatform.load(cap, list, copies, sd);
+    }
+
+    // Shorthand for existing code: loads the package of the class as a CAP file with the class as its only module
     @Override
     public void loadApplet(AID packageAid, AID appletAid, Class<? extends Applet> appletClass) {
-        var scope = asCurrent();
-        try (scope) {
-            Simulator.current().gp().loadClass(packageAid, appletAid, appletClass, null);
+        load(packageAid, List.of(appletClass.getPackage()), Map.of(appletAid, appletClass));
+    }
+
+    // The CAP file that holds the package of the class, as loaded. If the package is not on the card, the
+    // shorthand loads it as the CAP file cap, with the class as module.
+    private EngineRegistryEntry loadPackageOf(AID cap, AID module, Class<? extends Applet> appletClass) {
+        var pkg = globalPlatform.holder(appletClass);
+        if (pkg == null) {
+            load(cap, List.of(appletClass.getPackage()), Map.of(module, appletClass));
+            return globalPlatform.lookup(cap);
+        }
+        return pkg;
+    }
+
+    // The card's own copy of a class in a loaded package. Tests in this package read applet statics through it.
+    Class<? extends Applet> cardClass(Class<? extends Applet> klass) {
+        return cardClass(klass.getName()).asSubclass(Applet.class);
+    }
+
+    // The class of this name as this card sees it: the card's copy if its package is on the card
+    private Class<?> cardClass(String name) {
+        try {
+            return classLoader.loadClass(name);
+        } catch (ClassNotFoundException e) {
+            throw new JavaCardEngineException("Could not load " + name, e);
         }
     }
 
-    // pkg is the loaded PKG entry the install was certified against; the host path synthesizes one
-    // through ensurePackage. newApplet rejects a missing package.
+    // pkg is the loaded PKG entry the install was certified against. appletClass is the card's own copy of
+    // the module class; builtin is only for the SD and CRS, which are engine classes used as they are.
     @Override
     public EngineRegistryEntry internalInstallApplet(AID appletAID, Class<? extends Applet> appletClass, byte[] privileges,
-                                                     byte[] parameters, boolean exposed, EngineRegistryEntry pkg) {
+                                                     byte[] parameters, boolean builtin, EngineRegistryEntry pkg) {
         final Class<?> klass;
 
         log.info("Installing applet class {}, loaded by {}", appletClass.getName(),
                 appletClass.getClassLoader().getName());
 
-        if (exposed) {
-            klass = appletClass;
-        } else {
-            try {
-                klass = classLoader.reloadAndIsolate(appletClass);
-            } catch (ClassNotFoundException e) {
-                throw new IllegalArgumentException("Could not (re-)load " + appletClass.getName(), e);
+        klass = appletClass;
+        if (!builtin) {
+            if (klass.getClassLoader() != classLoader) {
+                throw new IllegalArgumentException(klass.getName() + " is not loaded on this card");
+            }
+            // Like a CAP file whose import is missing: every package the applet reaches must be on the card
+            var missing = classLoader.missingPackages(klass);
+            if (!missing.isEmpty()) {
+                throw new JavaCardEngineException(klass.getName() + " uses packages that are not on the card: " + missing);
             }
         }
 
@@ -1002,7 +1057,7 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
         // JCRE 3.2 11.2: the new applet is the currently selected applet for the whole of install(), so its
         // entry is the execution frame from the first statement. The INSTALL command fixes everything about
         // it except the instance, which register() attaches as it publishes the entry.
-        var entry = globalPlatform.newApplet(appletAID, exposed, privileges, pkg);
+        var entry = globalPlatform.newApplet(appletAID, builtin, privileges, pkg);
         installing = entry;
         contextStack.push(entry);
         try {
@@ -1044,7 +1099,11 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
         return entry;
     }
 
-    private AID installApplet(AID appletAID, Class<? extends Applet> appletClass, byte[] parameters, boolean exposed) {
+    @Override
+    public AID installApplet(AID appletAID, Class<? extends Applet> appletClass, byte[] parameters) throws SystemException {
+        if (creator != Thread.currentThread()) {
+            log.error("Do not call from a different thread.");
+        }
         var scope = asCurrent();
         try (scope) {
             // If there is a currently selected applet, deselect it. installApplet is like implicit selection of card manager
@@ -1056,11 +1115,11 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
             // Both forms stay within the legal 5..16 byte range.
             var ab = AIDUtil.bytes(appletAID);
             var pkgAid = AIDUtil.create(ab.length > 5 ? Arrays.copyOf(ab, ab.length - 1) : Arrays.copyOf(ab, ab.length + 1));
-            var pkg = globalPlatform.ensurePackage(pkgAid, appletAID, appletClass);
+            var pkg = loadPackageOf(pkgAid, appletAID, appletClass);
             // Install as the ISD, so install() sees getPreviousContextAID() == ISD like a GP install.
             contextStack.push(globalPlatform.isd());
             try {
-                var entry = internalInstallApplet(appletAID, appletClass, null, parameters, exposed, pkg);
+                var entry = internalInstallApplet(appletAID, cardClass(appletClass), null, parameters, false, pkg);
                 // This path carries no INSTALL parameters requesting contactless activation, so the applet
                 // is born ACTIVATED and reachable on either interface.
                 ContactlessEngine.applyCLState(entry, CLState.ACTIVATED);
@@ -1119,15 +1178,6 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
 
     // Faulted lines of the current command, per class
     private final HashMap<Class<?>, Set<Integer>> flips = new HashMap<>();
-
-    // The class of this name as this card sees it: the card's copy if its package is on the card
-    private Class<?> cardClass(String name) {
-        try {
-            return classLoader.loadClass(name);
-        } catch (ClassNotFoundException e) {
-            throw new JavaCardEngineException("Could not load " + name, e);
-        }
-    }
 
     private static boolean flipped(Class<?> klass, int line) {
         var current = (Simulator) current();

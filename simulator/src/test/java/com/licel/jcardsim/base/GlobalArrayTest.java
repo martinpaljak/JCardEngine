@@ -3,8 +3,8 @@
 package com.licel.jcardsim.base;
 
 import apdu4j.core.CommandAPDU;
-import com.licel.jcardsim.samples.GlobalArrayClientApplet;
 import com.licel.jcardsim.samples.GlobalArrayServerApplet;
+import com.licel.jcardsim.samples.client.GlobalArrayClientApplet;
 import com.licel.jcardsim.utils.AIDUtil;
 import javacard.framework.AID;
 import javacard.framework.ISO7816;

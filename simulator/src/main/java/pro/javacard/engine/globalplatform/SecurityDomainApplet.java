@@ -27,7 +27,9 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.*;
 
-// Security Domain applet implementing the GP card manager command set
+// Security Domain applet implementing the GP card manager command set.
+// Built-in platform code: one class shared by every card in the JVM, one instance per card. Keep all
+// card state in instance fields; a static that changes would be shared by all cards.
 public class SecurityDomainApplet extends Applet {
 
     private static final Logger log = LoggerFactory.getLogger(SecurityDomainApplet.class);
@@ -441,7 +443,7 @@ public class SecurityDomainApplet extends Applet {
         if (pkgEntry == null) {
             ISOException.throwIt(SW_REFERENCED_DATA_NOT_FOUND);
         }
-        // exposed=true for the SD class: platform code touching Simulator/GP statics, not isolated.
+        // builtin=true for the SD class: platform code touching Simulator/GP statics, not isolated.
         var newEntry = sim.internalInstallApplet(instanceAid, appletClass, privileges, appletParams, isSD, pkgEntry);
 
         // Commit done; apply CL params and fan out EVENT_SELECTABLE. Straight-line, no rollback -

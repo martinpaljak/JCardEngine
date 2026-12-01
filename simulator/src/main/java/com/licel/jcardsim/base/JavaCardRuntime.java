@@ -14,7 +14,7 @@ import java.security.SecureRandom;
 // The interface of the simulator towards JC implementation classes inside the engine itself
 public interface JavaCardRuntime {
 
-    EngineRegistryEntry internalInstallApplet(AID appletAID, Class<? extends Applet> appletClass, byte[] privileges, byte[] parameters, boolean exposed, EngineRegistryEntry pkg);
+    EngineRegistryEntry internalInstallApplet(AID appletAID, Class<? extends Applet> appletClass, byte[] privileges, byte[] parameters, boolean builtin, EngineRegistryEntry pkg);
 
     void internalDeleteApplet(AID aid);
 

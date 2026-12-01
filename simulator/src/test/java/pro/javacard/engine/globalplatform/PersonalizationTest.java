@@ -8,6 +8,7 @@ import com.licel.jcardsim.utils.AIDUtil;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.testapplets.GlobalPlatformTestApplet;
+import pro.javacard.engine.testapplets.Libraries;
 import pro.javacard.gp.GPException;
 import pro.javacard.gp.GPRegistryEntry;
 import pro.javacard.gp.GPSession;
@@ -27,6 +28,7 @@ public class PersonalizationTest {
     @Test
     public void indirectPersonalizationContextSwitchAndReadBack() throws Exception {
         var sim = JavaCardEngine.create();
+        Libraries.load(sim);
 
         // ELF and instance AIDs must differ (GPC v2.3.1 6.5.1.1); instance = ELF + instance byte.
         var pkgAID = AIDUtil.create("0A0B0C0D0E0F101112");
@@ -116,6 +118,7 @@ public class PersonalizationTest {
     @Test
     public void installOnlyThenStandaloneMakeSelectable() throws Exception {
         var sim = JavaCardEngine.create();
+        Libraries.load(sim);
 
         var pkgAID = AIDUtil.create("0A0B0C0D0E0F101112");
         var appletAID = AIDUtil.create("0A0B0C0D0E0F10111201");

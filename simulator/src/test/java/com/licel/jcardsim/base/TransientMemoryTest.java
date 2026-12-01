@@ -13,6 +13,7 @@ import javacard.security.CryptoException;
 import javacard.security.KeyBuilder;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
+import pro.javacard.engine.testapplets.MemoryApplet;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -85,7 +86,8 @@ public class TransientMemoryTest {
         var aidA = AIDUtil.create("a00000001101");
         var aidB = AIDUtil.create("b00000002202");
         sim.installApplet(aidA, Sha1Applet.class);
-        sim.installApplet(aidB, Sha1Applet.class);
+        // Another package, so another CAP file and context
+        sim.installApplet(aidB, MemoryApplet.class);
         var ctxA = sim.gp().lookup(aidA).getContext();
         var ctxB = sim.gp().lookup(aidB).getContext();
         assertNotSame(ctxA, ctxB);

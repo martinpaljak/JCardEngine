@@ -5,12 +5,15 @@ package pro.javacard.engine.globalplatform;
 import apdu4j.core.BIBO;
 import com.licel.jcardsim.utils.AIDUtil;
 import javacard.framework.AID;
+import javacard.framework.Applet;
 import org.bouncycastle.util.encoders.Hex;
+import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.gp.GPRegistryEntry.Privilege;
 import pro.javacard.gp.GPSession;
 import pro.javacard.gp.keys.PlaintextKeys;
 
 import java.util.EnumSet;
+import java.util.Map;
 
 // Cross-cutting fixtures for GlobalPlatformEngine engine tests. Keeps the FQN/JC <-> gp-pro AID
 // conversion in one place and folds repeated SCP / SSD-install boilerplate into single calls.
@@ -24,6 +27,11 @@ final class GPTestUtils {
     static final String TEST_AID = "D2330000007754455354";
 
     // A throwaway test instance AID: the TEST_AID prefix plus a hex discriminator (e.g. "BBBB").
+    // LOAD of one CAP file holding the packages of the module classes
+    static void load(JavaCardEngine sim, AID cap, Map<AID, Class<? extends Applet>> modules) {
+        sim.load(cap, modules.values().stream().map(Class::getPackage).distinct().toList(), modules);
+    }
+
     static AID test_aid(String suffix) {
         return AIDUtil.create(TEST_AID + suffix);
     }

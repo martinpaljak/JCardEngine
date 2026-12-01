@@ -3,7 +3,6 @@
 package pro.javacard.engine.globalplatform;
 
 import com.licel.jcardsim.base.Simulator;
-import com.licel.jcardsim.utils.AIDUtil;
 import javacard.framework.*;
 import org.globalplatform.GPRegistryEntry;
 import org.globalplatform.GPSystem;
@@ -30,14 +29,14 @@ public final class EngineRegistryEntry implements GPCLRegistryEntry {
 
     private AID aid;                        // mutable: STORE DATA tag 4F renames the ISD (GPC v2.3.1 11.11.2.3)
     private Object instance;                // null for PKG, and for an applet until register() publishes it
-    private final boolean exposed;          // ignored for PKG
+    private final boolean builtin;          // engine class, used as is (SD, CRS); ignored for PKG
     private EnumSet<Privilege> privileges;
     private final Kind kind;
     private final AID packageAID;           // load file AID (nullable for APP/SSD/ISD)
     private EngineRegistryEntry parentSD;   // associated SD (mutable: INSTALL [for extradition], 11.5.2.3.4)
     private byte lifecycle;                 // mutable: getState/setState
-    private final String javaPackageName;   // PKG only
-    private final Map<AID, Class<? extends Applet>> modules; // PKG only
+    private final List<Package> javaPackages; // PKG only: the Java packages of the CAP file
+    private final Map<AID, Class<? extends Applet>> modules; // PKG only, in load order
     private Context context;                // owning firewall context: PKG creates its own; applets inherit from their package
 
     // ---- CL state (applet-kind only; PKG entries throw on CL methods).
@@ -65,39 +64,39 @@ public final class EngineRegistryEntry implements GPCLRegistryEntry {
     // DELETE tombstone, set by markDisabled().
     private boolean disabled;
 
-    private EngineRegistryEntry(AID aid, Object instance, boolean exposed, EnumSet<Privilege> privileges, Kind kind, AID packageAID, byte initialLifecycle, EngineRegistryEntry parentSD) {
+    private EngineRegistryEntry(AID aid, Object instance, boolean builtin, EnumSet<Privilege> privileges, Kind kind, AID packageAID, byte initialLifecycle, EngineRegistryEntry parentSD) {
         this.aid = aid;
         this.instance = instance;
-        this.exposed = exposed;
+        this.builtin = builtin;
         this.privileges = privileges;
         this.kind = kind;
         this.packageAID = packageAID;
         this.lifecycle = initialLifecycle;
         this.parentSD = parentSD == null ? this : parentSD;
-        this.javaPackageName = null;
+        this.javaPackages = null;
         this.modules = null;
     }
 
-    private EngineRegistryEntry(AID packageAID, String javaPackageName, byte initialLifecycle, EngineRegistryEntry associatedSD) {
+    private EngineRegistryEntry(AID packageAID, List<Package> javaPackages, byte initialLifecycle, EngineRegistryEntry associatedSD) {
         this.aid = packageAID;
         this.instance = null;
-        this.exposed = false;
+        this.builtin = false;
         this.privileges = EnumSet.noneOf(Privilege.class);
         this.kind = Kind.PKG;
         this.packageAID = packageAID;
         this.lifecycle = initialLifecycle;
         this.parentSD = associatedSD;
-        this.javaPackageName = javaPackageName;
-        this.modules = new TreeMap<>(AIDUtil.comparator());
+        this.javaPackages = List.copyOf(javaPackages);
+        this.modules = new LinkedHashMap<>();
     }
 
     // APP/SSD factory for the GP install boundary. The entry is made before install() runs and gets its
     // instance at register(). Kind auto-promotes to SSD when the SecurityDomain privilege is present
     // (ISD goes via forISD).
-    static EngineRegistryEntry forApplet(AID aid, boolean exposed, byte[] privBytes, AID packageAID, EngineRegistryEntry parentSD) {
+    static EngineRegistryEntry forApplet(AID aid, boolean builtin, byte[] privBytes, AID packageAID, EngineRegistryEntry parentSD) {
         var privSet = decodePrivileges(privBytes);
         Kind kind = privSet.contains(Privilege.SecurityDomain) ? Kind.SSD : Kind.APP;
-        return new EngineRegistryEntry(aid, null, exposed, privSet, kind, packageAID, GPSystem.APPLICATION_SELECTABLE, parentSD);
+        return new EngineRegistryEntry(aid, null, builtin, privSet, kind, packageAID, GPSystem.APPLICATION_SELECTABLE, parentSD);
     }
 
     // ISD factory used by bootstrap. The ISD self-parents (GPC v2.3.1 7.2) and is not extraditable.
@@ -110,9 +109,9 @@ public final class EngineRegistryEntry implements GPCLRegistryEntry {
         return isd;
     }
 
-    // PKG factory. associatedSD is the SD that issued the load (real GP: INSTALL [for load]).
-    static EngineRegistryEntry forPackage(AID packageAID, String javaPackageName, EngineRegistryEntry associatedSD) {
-        var pkg = new EngineRegistryEntry(packageAID, javaPackageName, PKG_LOADED, associatedSD);
+    // PKG factory: one CAP file. associatedSD is the SD that issued the load (real GP: INSTALL [for load]).
+    static EngineRegistryEntry forPackage(AID packageAID, List<Package> javaPackages, EngineRegistryEntry associatedSD) {
+        var pkg = new EngineRegistryEntry(packageAID, javaPackages, PKG_LOADED, associatedSD);
         pkg.context = Context.of(pkg);
         return pkg;
     }
@@ -142,7 +141,7 @@ public final class EngineRegistryEntry implements GPCLRegistryEntry {
         if (instance == null) {
             return null;
         }
-        if (exposed) {
+        if (builtin) {
             return (Applet) instance;
         }
         try {
@@ -152,8 +151,8 @@ public final class EngineRegistryEntry implements GPCLRegistryEntry {
         }
     }
 
-    String getJavaPackageName() {
-        return javaPackageName;
+    List<Package> getJavaPackages() {
+        return javaPackages;
     }
 
     Map<AID, Class<? extends Applet>> getModules() {

@@ -26,6 +26,8 @@ import java.util.List;
  * Default Contactless Registry Service applet (GPC v2.3.1 Amd C 3.11).
  * Instantiated at boot to {@code A00000015143525300}
  */
+// Built-in platform code: one class shared by every card in the JVM, one instance per card. Keep all
+// card state in instance fields; a static that changes would be shared by all cards.
 public final class EngineCRSApplet extends Applet implements CRSApplication {
 
     private static final Logger log = LoggerFactory.getLogger(EngineCRSApplet.class);

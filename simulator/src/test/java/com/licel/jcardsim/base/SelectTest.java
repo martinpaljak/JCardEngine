@@ -5,12 +5,15 @@ package com.licel.jcardsim.base;
 
 import apdu4j.core.CommandAPDU;
 import com.licel.jcardsim.samples.MultiInstanceApplet;
+import com.licel.jcardsim.samples.TransactionLeakingApplet;
+import com.licel.jcardsim.samples.UnselectableApplet;
 import com.licel.jcardsim.utils.AIDUtil;
 import javacard.framework.*;
 import org.bouncycastle.util.encoders.Hex;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.testapplets.GlobalPlatformTestApplet;
+import pro.javacard.engine.testapplets.Libraries;
 
 import java.util.Arrays;
 
@@ -20,50 +23,6 @@ public class SelectTest {
     private static final byte CLA = (byte) 0x80;
     private static final byte INS_GET_FULL_AID = 0;
 
-
-    public static class UnselectableApplet extends Applet {
-        public static boolean selectedCalled;
-
-        private final byte[] array = new byte[12];
-
-        @SuppressWarnings("unused")
-        public static void install(byte[] bArray, short bOffset, byte bLength) {
-            new UnselectableApplet().register();
-        }
-
-        @Override
-        public boolean select() {
-            selectedCalled = true;
-            return false;
-        }
-
-        @Override
-        public void process(APDU apdu) throws ISOException {
-        }
-
-        public boolean selectCalled() {
-            return selectedCalled;
-        }
-    }
-
-    // Returns true from select() while leaving an applet-initiated transaction
-    // open - the JCRE must treat this as a selection failure.
-    public static class TransactionLeakingApplet extends Applet {
-        @SuppressWarnings("unused")
-        public static void install(byte[] bArray, short bOffset, byte bLength) {
-            new TransactionLeakingApplet().register();
-        }
-
-        @Override
-        public boolean select() {
-            JCSystem.beginTransaction();
-            return true;
-        }
-
-        @Override
-        public void process(APDU apdu) throws ISOException {
-        }
-    }
 
     @Test
     public void testAidComparator() {
@@ -137,6 +96,9 @@ public class SelectTest {
 
         JavaCardEngine simulator = JavaCardEngine.create();
         simulator.installApplet(aa, MultiInstanceApplet.class);
+        // bb is from another package, so another CAP file than the one derived from its AID
+        Libraries.load(simulator);
+        simulator.loadApplet(AIDUtil.create("d0000cafe001"), bb, GlobalPlatformTestApplet.class);
         simulator.installApplet(bb, GlobalPlatformTestApplet.class);
         simulator.installApplet(cc, MultiInstanceApplet.class);
         simulator.installApplet(other, MultiInstanceApplet.class);
@@ -196,14 +158,14 @@ public class SelectTest {
         AID refusing = AIDUtil.create("010203040506070809");
         AID accepting = AIDUtil.create("010203040506070810");
         JavaCardEngine simulator = JavaCardEngine.create();
-        simulator.installExposedApplet(refusing, UnselectableApplet.class);
+        simulator.installApplet(refusing, UnselectableApplet.class);
         simulator.installApplet(accepting, MultiInstanceApplet.class);
 
         try (var bibo = simulator.connect()) {
             byte[] result = bibo.transceive(AIDUtil.selectBytes(refusing));
             assertEquals(result.length, 2);
             assertEquals(Util.getShort(result, (short) 0), ISO7816.SW_APPLET_SELECT_FAILED);
-            assertTrue(UnselectableApplet.selectedCalled);
+            assertTrue(statik((Simulator) simulator, UnselectableApplet.class, "selectedCalled"));
         }
 
         try (var bibo = simulator.connect()) {
@@ -222,7 +184,7 @@ public class SelectTest {
     public void testSelectWithLeakedTransactionFails() {
         AID aid = AIDUtil.create("d0000cafe00099");
         JavaCardEngine simulator = JavaCardEngine.create();
-        simulator.installExposedApplet(aid, TransactionLeakingApplet.class);
+        simulator.installApplet(aid, TransactionLeakingApplet.class);
 
         try (var bibo = simulator.connect()) {
             var sel = bibo.transmit(AIDUtil.select(aid));
@@ -237,7 +199,7 @@ public class SelectTest {
     public void testHostSelectWithLeakedTransactionFails() {
         AID aid = AIDUtil.create("d0000cafe00099");
         JavaCardEngine simulator = JavaCardEngine.create();
-        simulator.installExposedApplet(aid, TransactionLeakingApplet.class);
+        simulator.installApplet(aid, TransactionLeakingApplet.class);
 
         try (var bibo = simulator.connect()) {
             // select() returning true with a transaction in progress is a selection failure
@@ -265,6 +227,15 @@ public class SelectTest {
             var actual = bibo.transmit(new CommandAPDU(CLA, INS_GET_FULL_AID, 0, 0));
             assertEquals(actual.getSW(), 0x9000);
             assertEquals(actual.getData(), AIDUtil.bytes(good));
+        }
+    }
+
+    // A boolean static of the card's own copy of an applet class
+    static boolean statik(Simulator sim, Class<? extends Applet> applet, String field) {
+        try {
+            return sim.cardClass(applet).getField(field).getBoolean(null);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
         }
     }
 }

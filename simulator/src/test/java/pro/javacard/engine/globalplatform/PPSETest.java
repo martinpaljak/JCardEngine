@@ -16,6 +16,7 @@ import pro.javacard.tlv.TLV;
 
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
+import java.util.Map;
 
 import static org.testng.Assert.*;
 
@@ -37,9 +38,7 @@ public class PPSETest {
 
     private static JavaCardEngine freshEngine() {
         var sim = new JavaCardEngine.Builder().build();
-        sim.loadApplet(PKG, PPSE, PPSEApplet.class);
-        sim.loadApplet(PKG, PAY_A, PaymentApplet.class);
-        sim.loadApplet(PKG, PAY_B, PaymentApplet.class);
+        GPTestUtils.load(sim, PKG, Map.of(PPSE, PPSEApplet.class, PAY_A, PaymentApplet.class, PAY_B, PaymentApplet.class));
         return sim;
     }
 

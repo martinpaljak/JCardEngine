@@ -8,26 +8,36 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.SecureClassLoader;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
- * The class loader of one card. It holds its own copy of every class in the packages of the installed applets, so
+ * The class loader of one card. It holds its own copy of every class in the packages of the loaded CAP files, so
  * each card has one set of static fields for its applet and library packages (JCRE 6.1.6). The copies are
  * bytecode-transformed as they load.
  */
-// TODO: one loader per card: statics outlive a package DELETE (JCRE 11.3.4.3), and an exposed applet shares no library or Shareable interface class with the isolated ones
+// TODO: one loader per card: statics outlive a package DELETE (JCRE 11.3.4.3)
 public final class IsolatingClassReloader extends SecureClassLoader {
     private static final Logger log = LoggerFactory.getLogger(IsolatingClassReloader.class);
 
     private final Set<String> isolated = new HashSet<>();
     final EnumSet<Feature> features;
 
-    // Isolates the packages of the applet and loads its copy
-    public Class<?> reloadAndIsolate(Class<?> clazz) throws ClassNotFoundException {
-        isolated.addAll(DependencyAnalyzer.getCardPackages(clazz));
-        return loadClass(clazz.getName(), false);
+    // Puts the packages of a loaded CAP file on the card: from now on this loader holds its own copy of their classes
+    public void isolate(Collection<Package> packages) {
+        packages.forEach(p -> isolated.add(p.getName()));
+    }
+
+    public boolean isolated(Package pkg) {
+        return isolated.contains(pkg.getName());
+    }
+
+    // Like a CAP file whose import is missing: the packages the applet reaches that are not on the card, by name
+    public List<String> missingPackages(Class<?> applet) {
+        return DependencyAnalyzer.getCardPackages(applet).stream().filter(p -> !isolated.contains(p)).toList();
     }
 
     public IsolatingClassReloader(ClassLoader parent, EnumSet<Feature> features) {

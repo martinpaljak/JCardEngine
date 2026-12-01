@@ -18,7 +18,9 @@ import pro.javacard.engine.globalplatform.SCPConfig;
 
 import javax.smartcardio.TerminalFactory;
 import java.time.Duration;
+import java.util.Collection;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
 
 // External programmer-facing interface: install/delete applets and open APDU (BIBO) sessions.
@@ -39,14 +41,16 @@ public interface JavaCardEngine {
         return installApplet(aid, appletClass, new byte[0]);
     }
 
-    AID installExposedApplet(AID aid, Class<? extends Applet> appletClass, byte[] parameters);
-
-    default AID installExposedApplet(AID aid, Class<? extends Applet> appletClass) {
-        return installExposedApplet(aid, appletClass, new byte[0]);
-    }
-
     void deleteApplet(AID aid);
 
+    // LOAD of one CAP file (JCRE 3.2): its packages, and its applet classes by module AID. The security
+    // domain sd is the associated SD of the load file (GP INSTALL [for load]).
+    void load(AID cap, Collection<Package> packages, Map<AID, Class<? extends Applet>> modules, AID sd);
+
+    // Shorthand: LOAD with the ISD as the associated SD
+    void load(AID cap, Collection<Package> packages, Map<AID, Class<? extends Applet>> modules);
+
+    // Shorthand for existing code: loads the package of the class as a CAP file with the class as its only module
     void loadApplet(AID packageAid, AID appletAid, Class<? extends Applet> appletClass);
 
     Applet getApplet(AID aid);

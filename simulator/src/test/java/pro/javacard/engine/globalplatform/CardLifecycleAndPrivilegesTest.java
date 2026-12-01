@@ -13,6 +13,7 @@ import org.globalplatform.GPSystem;
 import org.testng.annotations.Test;
 import pro.javacard.engine.JavaCardEngine;
 import pro.javacard.engine.testapplets.GlobalPlatformTestApplet;
+import pro.javacard.engine.testapplets.Libraries;
 import pro.javacard.gp.GPRegistryEntry.ISDLifeCycle;
 import pro.javacard.gp.GPRegistryEntry.Privilege;
 import pro.javacard.gp.GPSession;
@@ -494,6 +495,7 @@ public class CardLifecycleAndPrivilegesTest {
 
     private static JavaCardEngine freshEngineWith(Class<? extends Applet> applet) {
         var sim = new JavaCardEngine.Builder().build();
+        Libraries.load(sim);
         sim.loadApplet(PKG, PKG, applet);
         return sim;
     }

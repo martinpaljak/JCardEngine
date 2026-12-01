@@ -139,13 +139,10 @@ public class SimulatorTest {
     @Test
     public void testMagicField() {
         JavaCardEngine sim = JavaCardEngine.create();
-        HelloWorldApplet.jcardengine = false; // other tests also load the same applet in exposed mode.
-        assertFalse(HelloWorldApplet.jcardengine);
         sim.installApplet(TEST_APPLET_AID, TEST_APPLET_CLASS, new byte[0]);
+        // Set on the card's own copy only
+        assertTrue(SelectTest.statik((Simulator) sim, HelloWorldApplet.class, "jcardengine"));
         assertFalse(HelloWorldApplet.jcardengine);
-        sim.deleteApplet(TEST_APPLET_AID);
-        sim.installExposedApplet(TEST_APPLET_AID, TEST_APPLET_CLASS, new byte[0]);
-        assertTrue(HelloWorldApplet.jcardengine);
     }
 
     @Test
