@@ -61,7 +61,7 @@ jobs:
           archive: false
       - name: Release
         if: env.RELEASE == 'true'
-        uses: softprops/action-gh-release@v3.0.3
+        uses: softprops/action-gh-release@v3.0.5
         with:
           prerelease: true # manually promoted
           files: ./tool/target/jcard.jar
