@@ -20,6 +20,7 @@ import pro.javacard.engine.core.CallLog;
 import pro.javacard.engine.core.ContextStackProxy;
 import pro.javacard.engine.core.Feature;
 import pro.javacard.engine.core.IsolatingClassReloader;
+import pro.javacard.engine.faulty.FaultType;
 import pro.javacard.engine.faulty.FaultyConfig;
 import pro.javacard.engine.globalplatform.CLState;
 import pro.javacard.engine.globalplatform.ContactlessEngine;
@@ -1166,13 +1167,12 @@ public class Simulator implements JavaCardEngine, JavaCardRuntime {
     }
 
     // The fault config names classes: resolve each to the card's copy
-    private void applyFault(String className, int line, String type) {
+    private void applyFault(String className, int line, FaultType type) {
         switch (type) {
-            case "exception", "skip", "mutate" -> {
+            case EXCEPTION, SKIP, MUTATE -> {
                 flips.computeIfAbsent(cardClass(className), k -> new HashSet<>()).add(line);
                 log.info("Applying {} fault at {}:{}", type, className, line);
             }
-            default -> log.warn("Unknown fault type: {}", type);
         }
     }
 
